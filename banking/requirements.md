@@ -75,8 +75,8 @@
 
 **スコープ**
 
-1. 普通預金・当座預金の入出金、残高照会、取引明細照会
-2. 内国為替の仕向・被仕向、不能返却、組戻し、取消
+1. 普通預金・当座預金の口座開設・解約、入出金、残高照会、取引明細照会、通帳記帳、諸届
+2. 内国為替の仕向（総合振込・給与振込、予約振込、振込先口座確認を含む）・被仕向、不能返却、組戻し、取消、為替決済
 3. 赤黒訂正
 4. 日締め・夜間バッチ、利息決算（積数計算）
 5. 名寄せと預金保険対象額の算出
@@ -188,18 +188,26 @@ flowchart TD
 
 | 機能ID | 機能 | 対応ユースケース | 仕様の所在 | 関連業務ルール |
 | --- | --- | --- | --- | --- |
+| F-D01 | 口座開設 | UC-D01 | [usecases.md](./usecases.md) | — |
 | F-D02 | 入金 | UC-D02 | [usecases.md](./usecases.md) | BR-01, BR-03, BR-07 |
 | F-D03 | 出金 | UC-D03 | [usecases.md](./usecases.md) | BR-03, BR-04, BR-07 |
 | F-D04 | 残高照会・取引明細照会 | UC-D04 | ユースケース図のみ | — |
+| F-D05 | 通帳記帳 | UC-D05 | [usecases.md](./usecases.md) | — |
+| F-D06 | 諸届（住所・届出印変更、喪失届） | UC-D06 | ユースケース図のみ | — |
+| F-D07 | 解約 | UC-D07 | ユースケース図のみ | — |
 | F-D08 | 取引取消（赤黒訂正） | UC-D08 | [usecases.md](./usecases.md) | BR-01, BR-02, BR-03 |
 | F-D09 | 取引停止措置の設定・解除 | UC-D09 | [usecases.md](./usecases.md) | BR-07 |
 | F-D10 | 利息決算（積数計算） | UC-D10 | [usecases.md](./usecases.md) | BR-09 |
 | F-D11 | 休眠預金の区分と払戻 | UC-D11 | [usecases.md](./usecases.md) | BR-08 |
 | F-D12 | 名寄せ・預金保険対象額算出 | UC-D12 | ユースケース図のみ | — |
 | F-E01 | 仕向振込の受付・発信 | UC-E01 | [usecases.md](./usecases.md) | BR-05, BR-06 |
+| F-E02 | 総合振込・給与振込のファイル受付 | UC-E02 | [processes.md](./processes.md) P8 | BR-05, BR-06 |
 | F-E03 | 被仕向振込の受信・入金 | UC-E03 | [usecases.md](./usecases.md) | BR-06, BR-07 |
 | F-E04 | 不能返却 | UC-E04 | [usecases.md](./usecases.md) | BR-06, BR-07 |
 | F-E05 | 組戻し | UC-E05 | [usecases.md](./usecases.md) | BR-01, BR-06 |
+| F-E06 | 為替決済（時点ネット / RTGS） | UC-E06 | [usecases.md](./usecases.md) | BR-05, BR-06 |
+| F-E07 | 振込先口座確認（受取人名照合） | UC-E07 | [processes.md](./processes.md) P2 | — |
+| F-E08 | 予約振込の実行 | UC-E08 | [processes.md](./processes.md) P2 | BR-05, BR-06 |
 | F-B01 | 日締め・夜間バッチ | — | [processes.md](./processes.md) P7 | BR-02, BR-03 |
 | F-C01 | 取引時確認記録の保持 | UC-D01 の一部 | [usecases.md](./usecases.md) | — |
 
