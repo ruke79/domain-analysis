@@ -191,15 +191,15 @@ flowchart TD
 | F-D01 | 口座開設 | UC-D01 | [usecases.md](./usecases.md) | — |
 | F-D02 | 入金 | UC-D02 | [usecases.md](./usecases.md) | BR-01, BR-03, BR-07 |
 | F-D03 | 出金 | UC-D03 | [usecases.md](./usecases.md) | BR-03, BR-04, BR-07 |
-| F-D04 | 残高照会・取引明細照会 | UC-D04 | ユースケース図のみ | — |
+| F-D04 | 残高照会・取引明細照会 | UC-D04 | [usecases.md](./usecases.md) | — |
 | F-D05 | 通帳記帳 | UC-D05 | [usecases.md](./usecases.md) | — |
-| F-D06 | 諸届（住所・届出印変更、喪失届） | UC-D06 | ユースケース図のみ | — |
-| F-D07 | 解約 | UC-D07 | ユースケース図のみ | — |
+| F-D06 | 諸届（住所・届出印変更、喪失届） | UC-D06 | [usecases.md](./usecases.md) | — |
+| F-D07 | 解約 | UC-D07 | [usecases.md](./usecases.md) | BR-01, BR-07, BR-09 |
 | F-D08 | 取引取消（赤黒訂正） | UC-D08 | [usecases.md](./usecases.md) | BR-01, BR-02, BR-03 |
 | F-D09 | 取引停止措置の設定・解除 | UC-D09 | [usecases.md](./usecases.md) | BR-07 |
 | F-D10 | 利息決算（積数計算） | UC-D10 | [usecases.md](./usecases.md) | BR-09 |
 | F-D11 | 休眠預金の区分と払戻 | UC-D11 | [usecases.md](./usecases.md) | BR-08 |
-| F-D12 | 名寄せ・預金保険対象額算出 | UC-D12 | ユースケース図のみ | — |
+| F-D12 | 名寄せ・預金保険対象額算出 | UC-D12 | [usecases.md](./usecases.md) | — |
 | F-E01 | 仕向振込の受付・発信 | UC-E01 | [usecases.md](./usecases.md) | BR-05, BR-06 |
 | F-E02 | 総合振込・給与振込のファイル受付 | UC-E02 | [processes.md](./processes.md) P8 | BR-05, BR-06 |
 | F-E03 | 被仕向振込の受信・入金 | UC-E03 | [usecases.md](./usecases.md) | BR-06, BR-07 |
