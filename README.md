@@ -42,7 +42,7 @@
 | [ユースケース](retail-wholesale/usecases.md) | アクター、ユースケース図（販売 / 購買・在庫 / 店舗・POS）、仕様 |
 | [クラス図](retail-wholesale/class-diagram.md) | マスタ / 販売・請求 / 購買 / 在庫 / 店舗・POS の各クラス、伝票の状態、テーブルへのマッピング |
 | [プロセス](retail-wholesale/processes.md) | 受注〜売上、締め請求、入金消込、発注〜仕入、POS〜レジ締め、売変、棚卸、月次締め |
-| [AI 適用設計](retail-wholesale/payment-matching-ai.md) | 入金消込の未マッチ分に LLM で候補を提案（設計段階）。ルールの基準線、評価指標、採用・停止の条件 |
+| [AI 適用設計](retail-wholesale/payment-matching-ai.md) | 入金消込の未マッチ分に LLM をどこまで使うか。ルールの基準線を測定済み（LLM は未接続）、評価指標、採用・停止の条件 |
 
 ---
 
