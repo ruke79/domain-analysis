@@ -1,0 +1,3 @@
+\set f random(1, 15)
+\set l random(1, 8)
+SELECT bench_hold(:mode, :f, :l);

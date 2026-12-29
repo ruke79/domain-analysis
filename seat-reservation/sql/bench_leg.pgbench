@@ -1,0 +1,3 @@
+\set s random(1, :seats)
+\set f random(1, 12)
+CALL book_and_release(:mode, to_char(:s,'FM0000'), :f, :f + 4);
