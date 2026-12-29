@@ -136,6 +136,25 @@ flowchart LR
   E --> F
 ```
 
+未決だった事故の判定が、更改の後に決まった場合:
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor ADJ as 損害調査担当
+  participant G as 等級
+  participant P1 as 1年目の契約
+  participant P2 as 2年目の契約
+  participant P3 as 3年目の契約
+  ADJ->>G: 3等級ダウンと判定(承認者つき)
+  G->>P1: ロックしてから判定を追記
+  G->>P2: 等級 20 → 17、適用期間 0 → 3
+  P2->>P2: 始期から保険料を精算し直す
+  G->>P3: 等級 20 → 18、適用期間 0 → 2
+  P3->>P3: 始期から保険料を精算し直す
+  Note over G,P3: 等級が変わらない契約に着いたら止める
+```
+
 ## P7. 月次締め
 
 ```mermaid

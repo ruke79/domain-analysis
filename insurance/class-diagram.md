@@ -25,8 +25,6 @@ classDiagram
   class Policy {
     +policyNo
     +insurancePeriod
-    +grade
-    +accidentTerm
     +asOf(validAt, knownAt) PolicyVersion
     +endorse(effectiveAt, changes) PolicyTransaction
   }
@@ -47,6 +45,8 @@ classDiagram
     +usageType
     +vehicleInsured
     +vehicleDeductible
+    +grade
+    +accidentTerm
     +annualPremium
   }
   Party "1" --> "*" Policy : 契約者
@@ -60,6 +60,7 @@ classDiagram
 **設計ポイント**
 
 - `Policy` には、契約期間中に変わらないものだけを置く。変わるものはすべて `PolicyVersion` に置く。
+  等級は一見変わらないが、前契約の事故の判定が後から決まると変わるので、版に置く。
 - **処理(何をしたか)と版(その結果どうなったか)を分ける。** 1回の処理が複数の版を作る。
   遡及訂正が既存の異動をまたぐと、区間ごとに版ができるためである。
 - `PolicyVersion` は書き換えない。例外は「記録期間を一度だけ閉じる」ことだけである。
@@ -122,7 +123,11 @@ classDiagram
     +accidentNo
     +occurredAt
     +reportedAt
-    +gradeEffect
+  }
+  class GradeDecision {
+    +effect
+    +decidedAt
+    +decidedBy
   }
   class Claim {
     +coverageCode
@@ -142,6 +147,7 @@ classDiagram
     +bookingMonth
   }
   class ClaimPayment {
+    +requestId
     +amount
     +paidAt
     +bookingMonth
@@ -151,6 +157,7 @@ classDiagram
     +recovered
   }
   Policy "1" --> "*" Accident : 対象契約
+  Accident "1" *-- "*" GradeDecision : 等級への影響の判定
   Accident "1" *-- "1..*" Claim : 補償・請求者ごと
   Claim "1" *-- "*" Assessment : 査定
   Assessment "*" --> "0..1" PolicyVersion : 適用した版

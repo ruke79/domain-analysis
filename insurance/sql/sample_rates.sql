@@ -12,6 +12,13 @@ INSERT INTO short_rate (max_days, max_months, rate) VALUES
 
 INSERT INTO tariff VALUES (1, 100000, 0.02), (2, 100000, 0);
 INSERT INTO tariff_factor VALUES
-  (1,'GRADE','20',0.40),(1,'GRADE','17',0.50),(1,'AGE','0',1.60),(1,'AGE','26',1.00),(1,'AGE','35',0.90),
+  (1,'GRADE','20',0.40),(1,'GRADE','19',0.42),(1,'GRADE','18',0.45),(1,'GRADE','17',0.50),
+  (1,'GRADE_ACC','19',0.52),(1,'GRADE_ACC','18',0.55),(1,'GRADE_ACC','17',0.60),(1,'GRADE_ACC','16',0.65),
+  (1,'GRADE_ACC','15',0.68),(1,'GRADE_ACC','14',0.70),
+  (1,'AGE','0',1.60),(1,'AGE','26',1.00),(1,'AGE','35',0.90),
   (1,'USAGE','LEISURE',1.00),(1,'USAGE','COMMUTE',1.10),(1,'USAGE','BUSINESS',1.25),
   (2,'GRADE','20',1.00),(2,'AGE','26',1.00),(2,'USAGE','LEISURE',1.00);
+
+-- 計上月は先に用意しておく
+INSERT INTO closing_period (booking_month)
+SELECT m::date FROM generate_series('2026-01-01'::timestamp, '2035-12-01', '1 month') m;
