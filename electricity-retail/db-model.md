@@ -1,0 +1,180 @@
+# DBモデル — 電力小売
+
+[sql/schema.sql](./sql/schema.sql) と [sql/scenario.sql](./sql/scenario.sql) は PostgreSQL 16.16 で実行して確認した。
+
+```bash
+createdb power
+psql -v ON_ERROR_STOP=1 -d power -f sql/schema.sql
+psql -v ON_ERROR_STOP=1 -d power -f sql/scenario.sql
+```
+
+## 1. ER図
+
+```mermaid
+erDiagram
+  SUPPLY_POINT ||--o{ CONTRACT : "契約"
+  SUPPLY_POINT ||--o{ SWITCH_REQUEST : "申込"
+  SWITCH_REQUEST |o--o| CONTRACT : "開始"
+  SUPPLY_POINT ||--o{ READING_DAY : "30分値"
+  PLAN ||--|{ PLAN_VERSION : "改定"
+  PLAN_VERSION ||--|{ PRICE_BAND : "単価"
+  PLAN ||--o{ CONTRACT : "適用"
+  CONTRACT ||--o{ BILLING_PERIOD : "検針期間"
+  BILLING_PERIOD ||--o{ BILL : "計算の版"
+  BILL ||--|{ BILL_LINE : "内訳"
+  SUPPLY_POINT {
+    bigint point_id PK
+    text point_no UK
+  }
+  CONTRACT {
+    bigint contract_id PK
+    bigint point_id FK
+    int plan_id FK
+    daterange term
+    bigint revision
+  }
+  SWITCH_REQUEST {
+    text request_id PK
+    bigint point_id FK
+    date start_on
+    text status
+    bigint contract_id FK
+  }
+  PLAN_VERSION {
+    int plan_version_id PK
+    int plan_id FK
+    daterange valid
+    numeric base_fee
+  }
+  PRICE_BAND {
+    int plan_version_id FK
+    int4range slots
+    numrange tier
+    numeric price
+  }
+  READING_DAY {
+    bigint point_id PK, FK
+    date use_date PK
+    text kind PK
+    timestamptz received_at PK
+    numeric_array kwh
+  }
+  MARKET_PRICE {
+    date use_date PK
+    timestamptz received_at PK
+    numeric_array prices
+  }
+  MONTHLY_RATE {
+    text kind
+    daterange months
+    numeric price
+  }
+  BILLING_PERIOD {
+    bigint period_id PK
+    bigint contract_id FK
+    date bill_month
+    daterange cycle
+    daterange period
+  }
+  BILL {
+    bigint period_id PK, FK
+    int version PK
+    timestamptz as_of
+    numeric total
+    numeric charge
+  }
+  BILL_LINE {
+    bigint period_id PK, FK
+    int version PK, FK
+    int line_no PK
+    text kind
+    numeric qty
+    numeric amount
+  }
+```
+
+`READING_DAY` は使用日の月ごとに分割している。
+
+## 2. 30分値の持ち方
+
+1コマを1行にする方法と、1日を1行にして48コマを配列で持つ方法を比べた(1,000地点 × 60日 = 288万コマ)。
+
+| | 1コマ1行 | 1日1行の配列(採用) |
+|---|---|---|
+| 表 + 索引 | 277 MB | **30 MB** |
+| 1地点の1か月を合計 | 0.63 ms | 0.30 ms |
+| 全地点の1日をコマごとに合計 | 123 ms(全件を読む) | 11.7 ms |
+
+- 差が大きいのは、1行ごとに付く管理情報と索引である。値そのものは数バイトしかない
+- 「全地点の1日」は、1コマ1行でも時刻の索引を足せば速くなる(次の節)。その分、容量は増える
+- **配列の弱点**: 1コマだけの訂正でも1日分の行が増える。コマ単位の制約や外部キーも張れない。
+  訂正が1日単位で届き、計算も日単位で読むこの業務では問題にならない
+
+再現: 空のDBで [sql/bench_storage.sql](./sql/bench_storage.sql) を実行する。
+
+## 3. 時系列の索引 — BRIN は「届く順」に弱い
+
+1コマ1行の表で、1日分(48,000コマ)を取り出した。
+
+| 索引 | 大きさ | 時刻順に届いた場合 | 2% が30日遅れて届いた場合 |
+|---|---|---|---|
+| B-tree | 20 MB | — | 501 ブロック / 6.6 ms |
+| BRIN(既定) | **40 kB** | 391 ブロック / 9.1 ms | **7,492 ブロック / 110 ms** |
+| BRIN(minmax-multi) | 88 kB | — | 429 ブロック / 10.3 ms |
+
+BRIN は、ブロックのまとまりごとに最小値と最大値だけを持つ。遅れて届いた古い時刻が1件混ざるだけで、
+そのまとまりの範囲が30日分に広がり、読み飛ばせなくなる。欠測の補完や訂正が日常的に起きるこの業務では、既定の BRIN は選びにくい。
+
+`timestamptz_minmax_multi_ops`(PostgreSQL 14 以降)は、離れた値を別の区間として持つので影響を受けにくい。
+
+B-tree の測定は、遅れて届いた行も含めて索引順に読むので、届く順の影響が小さい。
+
+## 4. 設計判断
+
+### ① 訂正は足す。どれを使うかは時点で決める
+
+`confirmed_as_of(地点, 期間, 時点)` は、その時点までに届いた確定値のうち最新のものを返す。
+請求には `as_of` だけを記録すれば、いつでも同じ計算を再現できる。シナリオで、訂正が届いた後に古い時点を指定し、最初の請求額と一致することを確かめた。
+
+### ② 差額で請求する
+
+`total`(計算した額)と `charge`(今回請求する額)を分ける。`charge` の合計は、常に最後の `total` と一致する。
+
+### ③ 賦課金は請求月で引く
+
+4月11日から5月10日までの使用でも、5月分の請求なら全量に 4.18円 を掛ける。使用日で分けて 3.98円 と 4.18円 を使うのは誤りである。
+一方、電力量料金の単価は使用日で分ける。シナリオの請求は、期間の途中の単価改定と、賦課金の切り替わりを両方含む。
+
+### ④ 段階の境目を日数で按分する
+
+30日のうち10日だけ旧単価なら、旧単価の側の境目は 120kWh ではなく 40kWh になる。
+按分しないと、版ごとに安い第1段階を120kWhずつ使えてしまい、請求が少なくなる。
+
+### ⑤ 足りないデータがあれば止める
+
+確定値、単価、市場価格のどれかが1日でも欠けていれば、例外にする。0円や0kWhとして計算を続けると、誤りに誰も気づかない。
+
+## 5. 動作確認の結果
+
+`scenario.sql` は期待と違えば例外で止まる。全項目が期待どおりだった。
+
+| 確認したこと | 結果 |
+|---|---|
+| 360kWh、途中で単価改定 | 14,784円(手計算と一致) |
+| 同じ使用量の時間帯別 / 市場連動 | 14,464円 / 9,394円 |
+| 1日分を 12kWh から 2.4kWh に訂正 | 差額 −410円。もう一度計算しても0円 |
+| 金額の変わらない訂正 | 0円の版が足され、再計算の対象から外れる |
+| 開始の通知の再送 | 契約は1件のまま |
+| 契約・検針期間の重なり、47コマの確定値、欠測のある確定値、状態の逆行、過去の時点での再計算 | すべて拒否 |
+
+シナリオとは別に、次も確かめた。
+
+- **料金計算を、別の実装と照合した。** 1コマずつ計算する Python の実装と、無作為な120件(期間の途中の改定0〜2回、段階 × 時間帯、市場連動、月の途中の開始と終了、訂正あり)で比べ、不一致は0件
+- **同じ訂正の再計算を8本同時に実行した。** 版は1つだけ増え、請求額の合計と最後の計算額が一致した。REPEATABLE READ では、後の7本が直列化エラーで中断した
+
+## 6. 残っている課題
+
+- 休日を別の単価にするプラン。`price_band` に日の種類の列が要る
+- 市場価格の訂正は、再計算の対象の一覧(`rebill_needed`)に含めていない
+- 契約が他社へ移った後に届いた訂正の精算
+- 分割した表を消す時期。請求の再現に必要な期間は残す
