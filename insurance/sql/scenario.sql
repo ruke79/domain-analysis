@@ -1,20 +1,14 @@
 -- schema.sql を流した空のDBで実行する。期待と違えば例外で止まる
+\set rates sample_rates.sql
 SET timezone = 'Asia/Tokyo';
 \set QUIET on
 INSERT INTO party (name_kanji, name_kana) VALUES ('見本 太郎','ミホン タロウ');
 INSERT INTO agency (agency_code, name) VALUES ('A001','見本代理店');
-INSERT INTO policy (policy_no, holder_id, agency_id, insurance_period, grade, accident_term)
-VALUES ('P-0001', 1, 1, tstzrange('2026-04-01 16:00','2027-04-01 16:00'), 20, 0);
-
--- 新規
-INSERT INTO policy_transaction (policy_id, txn_type, effective_at, recorded_at, reason, entered_by)
-VALUES (1,'NEW','2026-04-01 16:00','2026-03-20 10:00','新規申込','agent01');
-INSERT INTO policy_version (policy_id, valid_period, recorded_period, registration_no, driver_age_cond, usage_type,
-                            vehicle_insured, vehicle_deductible, created_by_txn)
-VALUES (1, tstzrange('2026-04-01 16:00','2027-04-01 16:00'), tstzrange('2026-03-20 10:00',NULL),
-        '見本300あ1111', 26, 'LEISURE', 1500000, 50000, 1);
-INSERT INTO premium_entry (txn_id, entry_type, amount, booking_month) VALUES (1,'INITIAL',60000,'2026-04-01');
-INSERT INTO premium_receipt (policy_id, received_at, amount) VALUES (1,'2026-03-25 12:00',60000);
+\ir :rates
+SELECT issue_policy('P-0001', 1, 1, '2026-04-01 16:00', 20, 0, 'MONTHLY', 1,
+  '{"registration_no":"見本300あ1111","driver_age_cond":26,"usage_type":"LEISURE","vehicle_insured":1500000,"vehicle_deductible":50000}',
+  'agent01', p_recorded_at => '2026-03-20 10:00') \g /dev/null
+INSERT INTO premium_receipt (policy_id, received_at, amount) VALUES (1,'2026-03-25 12:00',52000);
 
 -- 6/10 に納車、6/18 に事故、6/25 に車両入替を記録(効力は 6/10 へ遡る)
 INSERT INTO accident (accident_no, policy_id, occurred_at, reported_at)
@@ -78,14 +72,17 @@ BEGIN
 END $$;
 INSERT INTO closing_period VALUES ('2026-06-01','2026-07-05 20:00');
 SELECT pg_temp.must_fail(q,e) AS "結果" FROM (VALUES
- ($$INSERT INTO policy_version (policy_id,valid_period,recorded_period,registration_no,driver_age_cond,usage_type,created_by_txn)
-    VALUES (1,tstzrange('2026-09-01','2026-10-01'),tstzrange('2026-09-01',NULL),'x',0,'LEISURE',1)$$,'policy_version_no_overlap'),
+ ($$INSERT INTO policy_version (policy_id,valid_period,recorded_period,registration_no,driver_age_cond,usage_type,annual_premium,created_by_txn)
+    VALUES (1,tstzrange('2026-09-01','2026-10-01'),tstzrange('2026-09-01',NULL),'x',0,'LEISURE',0,1)$$,'policy_version_no_overlap'),
  ($$UPDATE policy_version SET registration_no='x' WHERE version_id=1$$,'記録期間を閉じる以外'),
  ($$DELETE FROM policy_transaction$$,'追記のみ'),
  ($$SELECT endorse_policy(1,'ENDORSE','2026-06-01','{"driver_age_cond":0}','遡及','agent01',p_recorded_at=>'2026-09-01')$$,'承認者が必要'),
  ($$SELECT endorse_policy(1,'CORRECT','2026-06-01','{"driver_age_cond":0}','遡及','uw01','uw01',p_recorded_at=>'2026-09-01')$$,'policy_transaction_check'),
  ($$SELECT endorse_policy(1,'ENDORSE','2026-10-01','{"policy_id":9}','不正','agent01',p_recorded_at=>'2026-09-01')$$,'変更できない項目'),
- ($$INSERT INTO claim_payment (assessment_id,amount,paid_at,booking_month) VALUES (1,-1000,'2026-07-10','2026-06-01')$$,'締め済み')
+ ($$INSERT INTO claim_payment (assessment_id,amount,paid_at,booking_month) VALUES (1,-1000,'2026-07-10','2026-06-01')$$,'締め済み'),
+ ($$SELECT endorse_policy(1,'ENDORSE','2026-10-01','{"driver_age_cond":99}','不正','agent01',p_recorded_at=>'2026-09-01')$$,'料率表に該当がない'),
+ ($$INSERT INTO premium_rule VALUES ('BAD','MONTHLY','DAILY',10)$$,'premium_rule_check'),
+ ($$INSERT INTO short_rate VALUES (NULL,2,0.100)$$,'short_rate_check')
 ) v(q,e);
 
 \echo '--- 6. 解約すると、解約日以後は有効な版がなくなる(解約前は残る)'
@@ -107,4 +104,39 @@ DO $$ BEGIN
   ASSERT (SELECT (grade,accident_term) = (20,0) FROM next_grade(20,0,0,0));
   ASSERT (SELECT (grade,accident_term) = (1,6) FROM next_grade(4,6,2,0));
 END $$;
+
+\echo '--- 8. 契約1の計上履歴(月割)'
+SELECT t.recorded_at::date AS "記録日", t.effective_at::date AS "効力発生日", t.reason AS "処理",
+       e.entry_type, e.amount, to_char(e.booking_month,'YYYY-MM') AS "計上月"
+FROM premium_entry e JOIN policy_transaction t USING (txn_id) WHERE t.policy_id = 1 ORDER BY e.entry_id;
+DO $$ BEGIN
+  ASSERT (SELECT array_agg(amount ORDER BY entry_id) FROM premium_entry) = ARRAY[52000,6000,-4000,4100,-19800]::numeric[];
+END $$;
+
+\echo '--- 9. 同じ契約・同じ解約でも、精算規則で返還額が変わる(年間保険料 100,000円)'
+SELECT issue_policy('R-'||r||'-'||n, 1, 1, '2026-04-01 16:00', 20, 0, r, 2,
+  '{"registration_no":"x","driver_age_cond":26,"usage_type":"LEISURE"}','agent01', p_recorded_at => '2026-03-20')
+FROM (VALUES ('DAILY'),('MONTHLY'),('SHORT')) a(r), generate_series(1,3) n \g /dev/null
+SELECT endorse_policy(policy_id,'CANCEL', (ARRAY['2026-04-06 16:00','2026-09-15 16:00','2027-03-31 16:00']::timestamptz[])[right(policy_no,1)::int],
+  '{}','解約','agent01', p_recorded_at => '2026-04-02') FROM policy WHERE policy_no LIKE 'R-%' \g /dev/null
+SELECT rule_code AS "規則",
+       max(-amount) FILTER (WHERE effective_at::date = '2026-04-06') AS "4/6 解約(5日)",
+       max(-amount) FILTER (WHERE effective_at::date = '2026-09-15') AS "9/15 解約(5か月と14日)",
+       max(-amount) FILTER (WHERE effective_at::date = '2027-03-31') AS "3/31 解約(満期前日)"
+FROM policy JOIN policy_transaction USING (policy_id) LEFT JOIN premium_entry USING (txn_id)
+WHERE policy_no LIKE 'R-%' AND txn_type = 'CANCEL' GROUP BY 1 ORDER BY 1;
+DO $$ BEGIN
+  -- 公開されている計算例: 年間10万円、5か月超6か月以内の解約は短期率70%で返還3万円
+  ASSERT (SELECT amount FROM premium_entry JOIN policy_transaction USING (txn_id) JOIN policy USING (policy_id)
+          WHERE policy_no = 'R-SHORT-2' AND txn_type = 'CANCEL') = -30000;
+END $$;
+
+\echo '--- 10. 締めた月に記録した遡及は、次の開いている月へ計上される'
+SELECT issue_policy('P-0010',1,1,'2026-04-01 16:00',20,0,'MONTHLY',1,
+  '{"registration_no":"y","driver_age_cond":26,"usage_type":"LEISURE"}','agent01', p_recorded_at => '2026-03-20') AS pid \gset
+SELECT endorse_policy(:pid,'CORRECT','2026-05-01','{"usage_type":"COMMUTE"}','使用目的の訂正','agent01','uw01', p_recorded_at => '2026-06-30 23:00') AS txn \gset
+SELECT to_char(booking_month,'YYYY-MM') = '2026-07' AS "7月に計上" FROM premium_entry WHERE txn_id = :txn;
+SELECT 1/(CASE WHEN (SELECT booking_month FROM premium_entry WHERE txn_id = :txn) = '2026-07-01' THEN 1 ELSE 0 END) \g /dev/null
+
+DO $$ BEGIN ASSERT NOT EXISTS (SELECT FROM premium_mismatch); END $$;
 \echo '=== すべて期待どおり'

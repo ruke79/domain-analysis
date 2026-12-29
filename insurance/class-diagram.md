@@ -47,6 +47,7 @@ classDiagram
     +usageType
     +vehicleInsured
     +vehicleDeductible
+    +annualPremium
   }
   Party "1" --> "*" Policy : 契約者
   Agency "1" --> "*" Policy : 取扱
@@ -80,6 +81,25 @@ classDiagram
     +bookingMonth
     +closedAt
   }
+  class PremiumRule {
+    +ruleCode
+    +changeMethod
+    +cancelMethod
+    +roundingUnit
+  }
+  class ShortRate {
+    +maxDays
+    +maxMonths
+    +rate
+  }
+  class Tariff {
+    +baseAmount
+    +vehicleRate
+    +annualPremium(version) Money
+  }
+  Policy "*" --> "1" PremiumRule : 契約時の精算規則
+  Policy "*" --> "1" Tariff : 契約時の料率
+  PremiumRule ..> ShortRate : 短期率の場合に参照
   PolicyTransaction "1" --> "*" PremiumEntry : 計上する
   Policy "1" --> "*" PremiumReceipt : 領収
   ClosingPeriod "1" --> "*" PremiumEntry : 締める
@@ -90,6 +110,8 @@ classDiagram
 **設計ポイント**
 
 - 1件の処理に日付が三つある。**効力発生日・記録日・計上月**はそれぞれ別の問いに答えるもので、兼用しない。
+- 精算規則と料率は**契約時のものを証券に固定する**。規則を改定しても、契約中の証券の計算は変わらない。
+- 年間保険料は版が持つ。同じ異動でも、版によって増減額が違うためである([db-model.md](./db-model.md) の ⑥)。
 - `PremiumReceipt` を計上と分けるのは、「計上した」と「受け取った」が別の事実だからである。領収前の事故の判断は領収日時で行う。
 
 ## 4. ③ 事故・保険金
