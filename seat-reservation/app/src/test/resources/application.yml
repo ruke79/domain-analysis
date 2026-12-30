@@ -1,0 +1,14 @@
+# テストは表を空にしてから始めるので、開発用とは別の DB(seat_test)を使う
+spring:
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/seat_test
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+    hikari:
+      maximum-pool-size: 32
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+      connection-init-sql: SET lock_timeout = '5s'
+  mvc:
+    problemdetails:
+      enabled: true
+logging.level.root: warn
