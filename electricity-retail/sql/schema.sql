@@ -186,12 +186,14 @@ BEGIN
   FROM (SELECT v.base_fee, v.valid * b.period AS seg, upper(v.valid * b.period) - lower(v.valid * b.period) AS days
         FROM plan_version v WHERE v.plan_id = b.plan_id AND v.valid && b.period) s ORDER BY lower(s.seg);
 
-  -- 電力量料金: 単価の版 × 時間帯ごとに集計し、段階の境目を日数で按分する
+  -- 電力量料金: 単価の版 × 時間帯ごとに集計し、段階の境目を日数で按分する。
+  -- 途中で割ると端数が落ちて1銭ずれることがあるので、v_days 倍したまま計算し、最後に割る。
+  -- 市場価格の分は段階によらず1回だけかかるので、最初の段階の明細に載せる
   RETURN QUERY
   WITH slot AS (
     SELECT r.use_date, u.no::int AS no, u.v FROM confirmed_as_of(b.point_id, b.period, p_as_of) r, unnest(r.kwh) WITH ORDINALITY u(v, no)
   ), usage AS (
-    SELECT v.plan_version_id, t.slots, (upper(v.valid * b.period) - lower(v.valid * b.period))::numeric / v_days AS ratio,
+    SELECT v.plan_version_id, t.slots, (upper(v.valid * b.period) - lower(v.valid * b.period))::numeric AS days,
            sum(s.v) AS kwh, sum(s.v * m.prices[s.no]) AS market_amount
     FROM plan_version v
     JOIN (SELECT DISTINCT pb.plan_version_id, pb.slots FROM price_band pb) t USING (plan_version_id)
@@ -201,12 +203,13 @@ BEGIN
     WHERE v.plan_id = b.plan_id AND v.valid && b.period
     GROUP BY 1, 2, 3
   ), band AS (
-    SELECT u.plan_version_id, pb.slots, pb.tier, pb.price, u.market_amount,
-           greatest(least(u.kwh, coalesce(upper(pb.tier) * u.ratio, u.kwh)) - lower(pb.tier) * u.ratio, 0) AS q
+    SELECT u.plan_version_id, pb.slots, pb.tier, pb.price,
+           CASE WHEN row_number() OVER (PARTITION BY u.plan_version_id, pb.slots ORDER BY pb.tier) = 1 THEN coalesce(u.market_amount, 0) ELSE 0 END AS market_amount,
+           greatest(least(u.kwh * v_days, coalesce(upper(pb.tier) * u.days, u.kwh * v_days)) - lower(pb.tier) * u.days, 0) AS q
     FROM usage u JOIN price_band pb USING (plan_version_id, slots)
   )
-  SELECT 'ENERGY', format('版%s コマ%s〜%s 段階%s〜 @%s', x.plan_version_id, lower(x.slots), upper(x.slots)-1, lower(x.tier), x.price), round(x.q,3),
-         round(x.q * x.price + coalesce(x.market_amount, 0), 2)
+  SELECT 'ENERGY', format('版%s コマ%s〜%s 段階%s〜 @%s', x.plan_version_id, lower(x.slots), upper(x.slots)-1, lower(x.tier), x.price), round(x.q / v_days, 3),
+         round((x.q * x.price + x.market_amount * v_days) / v_days, 2)
   FROM band x WHERE x.q > 0 ORDER BY x.plan_version_id, x.slots, x.tier;
 
   -- 燃料費調整・再エネ賦課金: 使用日ではなく請求月の単価

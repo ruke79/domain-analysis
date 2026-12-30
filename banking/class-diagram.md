@@ -19,15 +19,20 @@ classDiagram
   class Customer {
     +string cifNo
     +CustomerType type  個人/法人/個人事業主
-    +string nameKanji
-    +string nameKana  全角カナ
-    +string nameKanaHalf  全銀用 半角カナ
     +date birthDate
     +string corporateNumber  法人番号
     +TaxCategory taxCategory  総合/分離/非課税（マル優）
     +RiskRating amlRisk
     +bool antisocialChecked
     +datetime createdAt
+  }
+  class CustomerName {
+    +string nameKanji
+    +string nameKana  全角カナ
+    +string nameKanaHalf  全銀用 半角カナ
+    +date validFrom
+    +date validTo
+    +string changeReason  婚姻/商号変更など
   }
   class Address {
     +string postalCode
@@ -51,13 +56,14 @@ classDiagram
   }
   class NayoseGroup {
     +string nayoseId
-    +string matchKey  カナ氏名+生年月日+住所 正規化
+    +string matchKey  個人はカナ氏名+生年月日+住所を正規化、法人は法人番号
   }
   class Restriction["CustomerRestriction"] {
     +RestrictionType type  反社/制裁/死亡/成年後見
     +date effectiveFrom
   }
 
+  Customer "1" *-- "1..*" CustomerName : 履歴管理
   Customer "1" *-- "1..*" Address : 履歴管理
   Customer "1" *-- "0..*" KycVerification
   Customer "1" o-- "0..*" BeneficialOwner : 法人のみ
@@ -67,6 +73,7 @@ classDiagram
 
 **実務上のポイント**
 - 住所・氏名は**上書きせず履歴(validFrom/validTo)**で管理する。過去時点の取引時確認の内容を監査で再現する必要があるため。
+- 氏名は`CustomerName`に分け、`validTo`が空の1行を現在の氏名とする。漢字・全角カナ・半角カナを1行にまとめるのは、一部だけが更新されて被仕向のカナ照合とずれるのを防ぐため。
 - `NayoseGroup`は預金保険の対象算定用。同一人物が支店ごとに異なるCIFを持つのが日本の銀行の歴史的な現実であり、名寄せはこれを事後的に束ねる構造である。
 
 ## ② 預金
@@ -93,6 +100,7 @@ classDiagram
     +string productCode
     +AccountSubject subject
     +bool interestBearing
+    +InsuranceCategory insuranceCategory  決済用預金/一般預金等
     +string settlementMonths  利息決算月
     +decimal minBalanceForInterest
   }
@@ -161,6 +169,7 @@ classDiagram
 ```
 
 **実務上のポイント**
+- 預金保険の区分は`interestBearing`から推測せず、`insuranceCategory`として商品に持たせる。決済用預金は「無利息・要求払い・決済サービスの提供」の3条件をすべて満たす必要があり、無利息というだけでは決まらないため。同じ普通預金でも、無利息型は決済用預金、利息付きは一般預金等になる(UC-D12)。
 - `balance`はキャッシュであり、真実は`TransactionLine`の累積である。日締め時に`Σ明細 = balance`を検証する。
 - `availableBalance = balance − holdAmount + overdraftLimit`。制限は`AccountRestriction`レコードの**重複**として表現し、口座の`status`には混ぜない(解除時に他の制限が消えてしまうバグを防ぐため)。
 - 定期預金は実際には**1口座の中に複数件(明細別の定期)**が入る構造が多い(1通帳に複数の定期)。必要に応じて`TimeDeposit`を`Account`配下の独立エンティティ(`TimeDepositItem`)として分離する。
@@ -370,8 +379,9 @@ stateDiagram-v2
 
 | クラス | テーブル | 主な制約 |
 |---|---|---|
-| Customer / Address / KycVerification | `customers`, `customer_addresses`, `kyc_verifications` | `cif_no`はUNIQUE、住所は期間付きの履歴として持つ |
+| Customer / CustomerName / Address / KycVerification | `customers`, `customer_names`, `customer_addresses`, `kyc_verifications` | `cif_no`はUNIQUE、氏名・住所は期間付きの履歴として持つ。`valid_to IS NULL`の氏名は顧客ごとに1行だけ |
 | NayoseGroup | `nayose_groups`, `customers.nayose_id` | |
+| DepositProduct / InterestRateHistory | `deposit_products`, `interest_rate_histories` | `insurance_category`はNOT NULL、金利は適用開始日ごとに1行 |
 | Account | `accounts` | UNIQUE(`branch_code`,`subject`,`account_no`)、`version`カラムで楽観的ロックまたは`lockForUpdate()` |
 | AccountRestriction | `account_restrictions` | `released_at IS NULL`のものだけが有効 |
 | BusinessDate | `business_dates`(1行) | 日締め時にのみ更新 |
