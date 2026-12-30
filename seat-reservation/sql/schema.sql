@@ -111,23 +111,25 @@ DECLARE
   v_retry int := 0;
 BEGIN
   LOOP
-    -- 他の人が処理中の座席は飛ばす。飛ばした結果なくなったら、待つ方法でもう一度だけ探す
-    IF v_wait THEN
-      SELECT s.seat_no INTO v_seat FROM run_seat s JOIN free_seats(p_run, p_segment, p_class, p_now) f USING (seat_no)
-       WHERE s.run_id = p_run ORDER BY f.waste, s.seat_no LIMIT 1 FOR UPDATE OF s;
-    ELSE
-      SELECT s.seat_no INTO v_seat FROM run_seat s JOIN free_seats(p_run, p_segment, p_class, p_now) f USING (seat_no)
-       WHERE s.run_id = p_run ORDER BY f.waste, s.seat_no LIMIT 1 FOR UPDATE OF s SKIP LOCKED;
-    END IF;
-    IF v_seat IS NULL THEN
-      IF v_wait THEN RETURN NULL; END IF;
-      v_wait := true;
-      CONTINUE;
-    END IF;
-
-    UPDATE seat_allocation SET released_at = p_now, release_reason = 'EXPIRED'
-     WHERE run_id = p_run AND seat_no = v_seat AND released_at IS NULL AND hold_until <= p_now AND segment && p_segment;
+    -- 席のロックから記録までを1つのブロックにする。例外で抜けると、この中で取った席のロックも放れる。
+    -- 売れていた席のロックを持ったまま次の席を待つと、満席に近いときに互いに待ち合ってデッドロックになる
     BEGIN
+      -- 他の人が処理中の座席は飛ばす。飛ばした結果なくなったら、待つ方法でもう一度だけ探す
+      IF v_wait THEN
+        SELECT s.seat_no INTO v_seat FROM run_seat s JOIN free_seats(p_run, p_segment, p_class, p_now) f USING (seat_no)
+         WHERE s.run_id = p_run ORDER BY f.waste, s.seat_no LIMIT 1 FOR UPDATE OF s;
+      ELSE
+        SELECT s.seat_no INTO v_seat FROM run_seat s JOIN free_seats(p_run, p_segment, p_class, p_now) f USING (seat_no)
+         WHERE s.run_id = p_run ORDER BY f.waste, s.seat_no LIMIT 1 FOR UPDATE OF s SKIP LOCKED;
+      END IF;
+      IF v_seat IS NULL THEN
+        IF v_wait THEN RETURN NULL; END IF;
+        v_wait := true;
+        CONTINUE;
+      END IF;
+
+      UPDATE seat_allocation SET released_at = p_now, release_reason = 'EXPIRED'
+       WHERE run_id = p_run AND seat_no = v_seat AND released_at IS NULL AND hold_until <= p_now AND segment && p_segment;
       INSERT INTO seat_allocation (reservation_id, run_id, seat_no, segment, allocated_at, hold_until)
       VALUES (p_reservation, p_run, v_seat, p_segment, p_now, p_hold_until);
       RETURN v_seat;
@@ -156,6 +158,17 @@ CREATE FUNCTION on_sale_at(p_service_date date) RETURNS timestamptz LANGUAGE sql
                 ELSE date_trunc('month', p_service_date::timestamp)::date END) + time '10:00') AT TIME ZONE 'Asia/Tokyo'
 $$;
 
+-- その区間をいま売れるか。予約と変更の両方で確かめる
+CREATE FUNCTION check_sellable(p_run bigint, p_segment int4range, p_now timestamptz) RETURNS void LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  IF (SELECT depart_at FROM train_stop WHERE run_id = p_run AND seq = lower(p_segment)) <= p_now THEN
+    RAISE EXCEPTION '発車後は予約できない';
+  END IF;
+  IF p_now < (SELECT on_sale_at(service_date) FROM train_run WHERE run_id = p_run) THEN
+    RAISE EXCEPTION '発売開始前';
+  END IF;
+END $$;
+
 -- ④ 予約の操作 -------------------------------------------------------
 -- p_now は検証で時刻を再現するための引数。本番では渡さない
 CREATE FUNCTION hold_seat(p_request_id text, p_run bigint, p_from int, p_to int, p_class text,
@@ -165,12 +178,7 @@ CREATE FUNCTION hold_seat(p_request_id text, p_run bigint, p_from int, p_to int,
 DECLARE
   v_seg int4range := segment_of(p_run, p_from, p_to);
 BEGIN
-  IF (SELECT depart_at FROM train_stop WHERE run_id = p_run AND seq = lower(v_seg)) <= p_now THEN
-    RAISE EXCEPTION '発車後は予約できない';
-  END IF;
-  IF p_now < (SELECT on_sale_at(service_date) FROM train_run WHERE run_id = p_run) THEN
-    RAISE EXCEPTION '発売開始前';
-  END IF;
+  PERFORM check_sellable(p_run, v_seg, p_now);
   INSERT INTO reservation AS r (request_id, status, created_at) VALUES (p_request_id, 'HELD', p_now)
   ON CONFLICT (request_id) DO NOTHING RETURNING r.reservation_id INTO hold_seat.reservation_id;
   IF hold_seat.reservation_id IS NULL THEN   -- 再送。最初の結果を返す
@@ -242,7 +250,7 @@ END $$;
 -- 新しい席が取れなければ例外で全体が戻り、元の席は失われない
 CREATE FUNCTION change_reservation(p_reservation bigint, p_run bigint, p_from int, p_to int, p_class text,
                                    p_now timestamptz DEFAULT clock_timestamp()) RETURNS text LANGUAGE plpgsql AS $$
-DECLARE v_status text; v_old bigint; v_diff numeric; v_seat text; v_new bigint;
+DECLARE v_status text; v_old bigint; v_diff numeric; v_seat text; v_new bigint; v_seg int4range := segment_of(p_run, p_from, p_to);
 BEGIN
   SELECT status INTO STRICT v_status FROM reservation WHERE reservation_id = p_reservation FOR UPDATE;
   IF v_status <> 'TICKETED' THEN RAISE EXCEPTION '変更できる状態ではない: %', v_status; END IF;
@@ -254,7 +262,8 @@ BEGIN
      AND (SELECT depart_at FROM train_stop s WHERE s.run_id = a.run_id AND s.seq = lower(a.segment)) > p_now
   RETURNING allocation_id INTO v_old;
   IF NOT FOUND THEN RAISE EXCEPTION '発車後は変更できない'; END IF;
-  v_seat := allocate_seat(p_reservation, p_run, segment_of(p_run, p_from, p_to), p_class, NULL, p_now);
+  PERFORM check_sellable(p_run, v_seg, p_now);     -- 変更先も、発車前で発売中の列車に限る
+  v_seat := allocate_seat(p_reservation, p_run, v_seg, p_class, NULL, p_now);
   IF v_seat IS NULL THEN RAISE EXCEPTION '満席' USING ERRCODE = 'P0002'; END IF;
   SELECT allocation_id INTO v_new FROM seat_allocation WHERE reservation_id = p_reservation AND released_at IS NULL;
   v_diff := fare_of(v_new) - fare_of(v_old);
