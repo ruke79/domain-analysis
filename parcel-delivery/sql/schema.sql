@@ -38,8 +38,10 @@ CREATE TABLE delivery_instruction (
   method      text NOT NULL CHECK (method IN ('IN_PERSON','UNATTENDED','LOCKER')),   -- 対面 / 置き配 / 宅配ボックス
   given_by    text NOT NULL CHECK (given_by IN ('RECEIVER','SENDER')),
   receiver_agreed boolean NOT NULL,                -- 荷送人の指定なら、荷受人との合意が要る
+  place       text,                                -- 置き場所。荷受人が決める(約款11条2項)
   given_at    timestamptz NOT NULL,
-  CHECK (method = 'IN_PERSON' OR given_by = 'RECEIVER' OR receiver_agreed)
+  CHECK (method = 'IN_PERSON' OR given_by = 'RECEIVER' OR receiver_agreed),
+  CONSTRAINT unattended_place CHECK (method <> 'UNATTENDED' OR length(trim(coalesce(place, ''))) > 0)
 );
 CREATE INDEX ON delivery_instruction (parcel_id, given_at);
 

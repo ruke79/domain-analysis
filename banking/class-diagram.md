@@ -163,7 +163,7 @@ classDiagram
     <<enumeration>>
     ACTIVE
     DORMANT
-    TRANSFERRED_TO_DIC  休眠移管
+    TRANSFERRED_TO_DIC  機構へ納付済み 預金債権は消滅
     CLOSED
   }
 ```
