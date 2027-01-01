@@ -1,0 +1,44 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '4.2.1'
+}
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+repositories { mavenCentral() }
+
+dependencies {
+    implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-jdbc'
+    implementation 'org.springframework.boot:spring-boot-starter-flyway'
+    runtimeOnly 'org.flywaydb:flyway-database-postgresql'
+    runtimeOnly 'org.postgresql:postgresql'
+    testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// スキーマは設計文書と同じ ../sql/schema.sql を使う。写しを置くと、片方だけが直されてずれる
+processResources {
+    from('../sql/schema.sql') {
+        into 'db/migration'
+        rename { 'V1__schema.sql' }
+    }
+}
+
+test {
+    useJUnitPlatform { excludeTags 'bench' }
+    testLogging { events 'failed'; exceptionFormat 'full' }
+}
+
+// 同時予約の方式ごとの測定。約 30 秒かかり、合否はないので test には含めない
+tasks.register('bench', Test) {
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'bench' }
+    testLogging { showStandardStreams = true }
+    outputs.upToDateWhen { false }
+}

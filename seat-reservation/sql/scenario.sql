@@ -59,6 +59,14 @@ DO $$ BEGIN
   ASSERT (SELECT array_agg(s ORDER BY r) FROM (SELECT reservation_id r, sum(amount) s FROM payment_entry GROUP BY 1) q) = ARRAY[1500,340,780]::numeric[];
 END $$;
 
+\echo '--- 6-2. 変更先も、発車前で発売中の列車に限る'
+INSERT INTO train_run (train_name, service_date) VALUES ('のぞみ見本4号','2026-09-10');
+INSERT INTO train_stop SELECT 4, s, s, '2026-09-10 10:00'::timestamptz + s*interval '1 min' FROM generate_series(1,6) s;
+INSERT INTO run_seat VALUES (4,'07-01E','ORDINARY');
+SELECT purchase((hold_seat('q9',2,2,3,'ORDINARY','2026-07-10 10:30')).reservation_id,'2026-07-10 10:30') AS "2号を購入";
+SELECT pg_temp.must_fail(format('SELECT change_reservation(%s,%s,1,2,%L,%L)', reservation_id, r, 'ORDINARY', '2026-07-10 10:30'), e)
+FROM reservation, (VALUES (1,'発車後は予約できない'),(4,'発売開始前')) v(r,e) WHERE request_id = 'q9';
+
 \echo '--- 7. 拒否されるべき操作'
 SELECT pg_temp.must_fail(q,e) AS "結果" FROM (VALUES
  ($$INSERT INTO seat_allocation (reservation_id,run_id,seat_no,segment,allocated_at) VALUES (1,1,'07-01E','[2,4)',now()),(1,1,'07-01E','[3,5)',now())$$,'seat_no_double_booking'),

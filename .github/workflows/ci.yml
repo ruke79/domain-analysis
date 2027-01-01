@@ -1,0 +1,65 @@
+# 業種ごとに、スキーマ・シナリオ・別の実装との照合を実行する。手元では ci/check.sh <業種> で同じことができる
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        industry: [insurance, seat-reservation, staffing, medical-claim, electricity-retail, parcel-delivery]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres # CI の使い捨てコンテナ用。秘密ではない
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: pgbench のある場所を PATH に足す
+        run: echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+      - run: ci/check.sh ${{ matrix.industry }}
+
+  # 座席予約の Spring Boot の実装。業務ルール、SQL の関数との照合、同時実行のテスト
+  seat-app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres # CI の使い捨てコンテナ用。秘密ではない
+          POSTGRES_DB: seat_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d seat_test" --health-interval 2s --health-timeout 3s --health-retries 30
+    defaults:
+      run:
+        working-directory: seat-reservation/app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - run: ./gradlew test

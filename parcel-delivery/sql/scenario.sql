@@ -28,7 +28,7 @@ INSERT INTO scan_event VALUES (1,3,2,'DELIVERED','IN_PERSON',NULL,1,'2027-04-02 
 SELECT s.kind, count(*) FILTER (WHERE e.kind='ABSENT') AS "不在の回数" FROM parcel_status s JOIN scan_event e USING (parcel_id) WHERE parcel_id=2 GROUP BY 1;
 
 \echo '--- 3. 置き配は引渡しか。約款は配達日ではなく契約日で決まる'
-INSERT INTO delivery_instruction (parcel_id,method,given_by,receiver_agreed,given_at) VALUES (3,'UNATTENDED','RECEIVER',true,'2027-04-02 08:00'),(4,'UNATTENDED','RECEIVER',true,'2027-04-02 08:00');
+INSERT INTO delivery_instruction (parcel_id,method,given_by,receiver_agreed,place,given_at) VALUES (3,'UNATTENDED','RECEIVER',true,'玄関前','2027-04-02 08:00'),(4,'UNATTENDED','RECEIVER',true,'玄関前','2027-04-02 08:00');
 INSERT INTO parcel (tracking_no, contracted_on, declared_value) VALUES ('000000000006','2027-04-01',5000);
 INSERT INTO scan_event SELECT 1, 10+p, p, 'DELIVERED','UNATTENDED',NULL,1,'2027-04-03 12:00' FROM unnest(ARRAY[3,4,6]) p;
 SELECT p.parcel_id, p.contracted_on AS "契約日", h.instructed AS "指定", h.handed_over_at IS NOT NULL AS "引渡し", (file_claim(p.parcel_id,'LOST',5000,'2027-04-04')).payable AS "紛失の補償"
@@ -56,7 +56,8 @@ DO $$ BEGIN ASSERT (SELECT array_agg(driven ORDER BY started_at) FROM continuous
 SELECT pg_temp.must_fail(q,e) AS "結果" FROM (VALUES
  ($$SELECT receive_scans('[{"device_id":2,"device_seq":1,"tracking_no":"000000000002","kind":"ABSENT","occurred_at":"2027-04-02T09:00+09"}]')$$,'記録できない'),
  ($$SELECT receive_scans('[{"device_id":2,"device_seq":9,"tracking_no":"999999999999","kind":"ABSENT","occurred_at":"2027-04-02T09:00+09"}]')$$,'記録できない'),
- ($$INSERT INTO delivery_instruction (parcel_id,method,given_by,receiver_agreed,given_at) VALUES (2,'UNATTENDED','SENDER',false,now())$$,'delivery_instruction_check'),
+ ($$INSERT INTO delivery_instruction (parcel_id,method,given_by,receiver_agreed,place,given_at) VALUES (2,'UNATTENDED','SENDER',false,'玄関前',now())$$,'delivery_instruction_check'),
+ ($$INSERT INTO delivery_instruction (parcel_id,method,given_by,receiver_agreed,given_at) VALUES (2,'UNATTENDED','RECEIVER',true,now())$$,'unattended_place'),
  ($$INSERT INTO duty (driver_id,span) VALUES (1,'[2027-04-05 20:00,2027-04-05 22:00)')$$,'duty_no_overlap'),
  ($$DELETE FROM scan_event$$,'追記のみ'),
  ($$INSERT INTO parcel (tracking_no,contracted_on,declared_value) VALUES ('000000000099','2019-01-01',1)$$,'有効な約款がない')

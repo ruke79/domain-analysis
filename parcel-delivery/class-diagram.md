@@ -19,6 +19,7 @@ classDiagram
     +method
     +givenBy
     +receiverAgreed
+    +place
     +givenAt
   }
   class ScanEvent {

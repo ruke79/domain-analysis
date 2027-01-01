@@ -1,0 +1,14 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:seat}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+    hikari:
+      maximum-pool-size: 16
+      # 競合したら新しいスナップショットで探し直すので、READ COMMITTED でなければならない
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+      # 席や予約のロックを待ち続けて、接続を使い切らないようにする
+      connection-init-sql: SET lock_timeout = '5s'
+  mvc:
+    problemdetails:
+      enabled: true
