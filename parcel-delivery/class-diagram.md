@@ -28,6 +28,12 @@ classDiagram
     +method
     +occurredAt
     +receivedAt
+    +place
+  }
+  class DeliveryNotice {
+    +channel
+    +sentAt
+    +succeeded
   }
   class ParcelStatus {
     +kind
@@ -50,6 +56,7 @@ classDiagram
   TermsVersion "1" --> "*" Parcel : 契約日で決まる
   Parcel "1" *-- "*" DeliveryInstruction : 受取方法
   Parcel "1" *-- "*" ScanEvent : 読み取り
+  ScanEvent "1" --> "*" DeliveryNotice : 置き配の通知
   Device "1" --> "*" ScanEvent : 連番を振る
   Parcel "1" -- "0..1" ParcelStatus : 現在の状態(写し)
   ScanEvent ..> ParcelStatus : 発生が後なら更新

@@ -57,7 +57,9 @@ CREATE TABLE scan_event (
   driver_id   int REFERENCES driver,
   occurred_at timestamptz NOT NULL,                -- 端末で読み取った時刻
   received_at timestamptz NOT NULL DEFAULT clock_timestamp(),   -- サーバーに届いた時刻
+  place       text,                                -- 置き配で実際に置いた場所
   PRIMARY KEY (device_id, device_seq),
+  CHECK (place IS NULL OR method = 'UNATTENDED'),
   CHECK ((kind = 'DELIVERED') = (method IS NOT NULL)),
   CONSTRAINT not_future CHECK (occurred_at <= received_at + interval '5 minutes')  -- 端末の時計のずれ
 );
@@ -97,9 +99,9 @@ CREATE TRIGGER project_status AFTER INSERT ON scan_event FOR EACH ROW EXECUTE FU
 CREATE FUNCTION receive_scans(p_events jsonb) RETURNS int LANGUAGE plpgsql AS $$
 DECLARE v_n int;
 BEGIN
-  INSERT INTO scan_event (device_id, device_seq, parcel_id, kind, method, depot_id, driver_id, occurred_at)
-  SELECT e.device_id, e.device_seq, p.parcel_id, e.kind, e.method, e.depot_id, e.driver_id, e.occurred_at
-  FROM jsonb_to_recordset(p_events) e(device_id int, device_seq bigint, tracking_no text, kind text, method text, depot_id int, driver_id int, occurred_at timestamptz)
+  INSERT INTO scan_event (device_id, device_seq, parcel_id, kind, method, depot_id, driver_id, occurred_at, place)
+  SELECT e.device_id, e.device_seq, p.parcel_id, e.kind, e.method, e.depot_id, e.driver_id, e.occurred_at, e.place
+  FROM jsonb_to_recordset(p_events) e(device_id int, device_seq bigint, tracking_no text, kind text, method text, depot_id int, driver_id int, occurred_at timestamptz, place text)
   JOIN parcel p USING (tracking_no) ORDER BY p.parcel_id, e.occurred_at
   ON CONFLICT (device_id, device_seq) DO NOTHING;
   GET DIAGNOSTICS v_n = ROW_COUNT;
@@ -120,14 +122,38 @@ FULL JOIN parcel_status s USING (parcel_id)
 WHERE (e.device_id, e.device_seq) IS DISTINCT FROM (s.device_id, s.device_seq);
 
 -- ④ 引渡しと補償 -----------------------------------------------------
--- 法的な引渡しの時点。「配達完了の読み取り」と同じとは限らない
+-- 法的な引渡しの時点。「配達完了の読み取り」と同じとは限らない。
+-- 置き配は、方法だけでなく、置いた場所も指定と同じでなければ引渡しにならない(約款11条2項)
 CREATE VIEW handover AS
-SELECT p.parcel_id, s.occurred_at AS scanned_at, s.method, t.unattended_ok, i.method AS instructed,
-       CASE WHEN s.method = 'IN_PERSON' OR (t.unattended_ok AND i.method = s.method) THEN s.occurred_at END AS handed_over_at
+SELECT p.parcel_id, s.occurred_at AS scanned_at, s.method, e.place, t.unattended_ok, i.method AS instructed, i.place AS instructed_place,
+       s.device_id, s.device_seq,
+       CASE WHEN s.method = 'IN_PERSON' OR (t.unattended_ok AND i.method = s.method AND (s.method = 'LOCKER' OR e.place = i.place)) THEN s.occurred_at END AS handed_over_at
 FROM parcel p JOIN terms_version t USING (terms_id)
 JOIN parcel_status s ON s.parcel_id = p.parcel_id AND s.kind = 'DELIVERED'
-LEFT JOIN LATERAL (SELECT method FROM delivery_instruction d WHERE d.parcel_id = p.parcel_id AND d.given_at <= s.occurred_at
+JOIN scan_event e ON e.device_id = s.device_id AND e.device_seq = s.device_seq
+LEFT JOIN LATERAL (SELECT method, place FROM delivery_instruction d WHERE d.parcel_id = p.parcel_id AND d.given_at <= s.occurred_at
                    ORDER BY given_at DESC, instruction_id DESC LIMIT 1) i ON true;
+
+-- 置き配・宅配ボックスで配達したことの通知(約款11条2項)。配達完了の読み取りごとに記録し、失敗も残す
+CREATE TABLE delivery_notice (
+  notice_id   bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  device_id   int NOT NULL,
+  device_seq  bigint NOT NULL,
+  channel     text NOT NULL CHECK (channel IN ('PAPER','EMAIL','APP')),
+  sent_at     timestamptz NOT NULL,
+  succeeded   boolean NOT NULL,
+  FOREIGN KEY (device_id, device_seq) REFERENCES scan_event
+);
+CREATE UNIQUE INDEX one_notice ON delivery_notice (device_id, device_seq) WHERE succeeded;   -- 成功は1回だけ
+CREATE INDEX ON delivery_notice (device_id, device_seq);
+CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON delivery_notice FOR EACH ROW EXECUTE FUNCTION reject_change();
+
+-- 通知がまだ届いていない配達。通知は事業者の義務だが、約款は引渡しの条件とは書いていないので、引渡しの判定とは分ける
+CREATE VIEW notice_missing AS
+SELECT h.parcel_id, h.method, h.handed_over_at, (SELECT count(*) FROM delivery_notice n WHERE n.device_id = h.device_id AND n.device_seq = h.device_seq) AS failed
+FROM handover h
+WHERE h.method <> 'IN_PERSON' AND h.handed_over_at IS NOT NULL
+  AND NOT EXISTS (SELECT FROM delivery_notice n WHERE n.device_id = h.device_id AND n.device_seq = h.device_seq AND n.succeeded);
 
 CREATE TABLE damage_claim (
   claim_id    bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
