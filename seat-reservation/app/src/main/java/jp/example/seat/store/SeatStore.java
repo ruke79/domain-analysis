@@ -75,12 +75,15 @@ public class SeatStore {
 
     /**
      * 割り当てを記録する。重なる区間が既に売れていれば false。
-     * ON CONFLICT は排他制約にも使え、違反が例外ではなく0行として返る。
+     * 先に NOT EXISTS で見る。見ずに入れると、排他制約の検査が変更の途中の(放したが未確定の)行の確定を待ち、
+     * その変更がこの席のロックを待っているとデッドロックになる。ON CONFLICT は、ロックを取らない方式でも二重に売らないために残す。
      */
     public boolean insertAllocation(long reservationId, long runId, String seatNo, Segment segment, Instant now, Instant holdUntil) {
         return jdbc.sql("""
                 INSERT INTO seat_allocation (reservation_id, run_id, seat_no, segment, allocated_at, hold_until)
-                VALUES (:reservation, :run, :seat, int4range(:from, :to), :now, :until)
+                SELECT :reservation, :run, :seat, int4range(:from, :to), :now, :until
+                WHERE NOT EXISTS (SELECT 1 FROM seat_allocation WHERE run_id = :run AND seat_no = :seat
+                                  AND released_at IS NULL AND segment && int4range(:from, :to))
                 ON CONFLICT ON CONSTRAINT seat_no_double_booking DO NOTHING""")
             .param("reservation", reservationId).param("run", runId).param("seat", seatNo)
             .param("from", segment.from()).param("to", segment.to())

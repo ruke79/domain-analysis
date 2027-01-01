@@ -5,6 +5,7 @@ import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -16,6 +17,14 @@ public class ErrorHandler {
     ProblemDetail rejected(ReservationException e) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.valueOf(e.code.httpStatus), e.getMessage());
         problem.setProperty("code", e.code.name());
+        return problem;
+    }
+
+    /** ログインの失敗。ログイン名とパスワードのどちらが違うかは知らせない。 */
+    @ExceptionHandler
+    ProblemDetail loginFailed(AuthenticationException e) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, "ログインできない");
+        problem.setProperty("code", "LOGIN_FAILED");
         return problem;
     }
 

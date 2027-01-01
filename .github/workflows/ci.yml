@@ -63,3 +63,19 @@ jobs:
           java-version: "21"
           cache: gradle
       - run: ./gradlew test
+
+  # README のとおりに起動し、ログインから払戻しまでを通す
+  seat-demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: seat-reservation/app
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --detach
+      - name: 起動を待つ
+        run: timeout 90 sh -c 'until curl -sf localhost:8080/v3/api-docs -o /dev/null; do sleep 1; done'
+      - run: ./demo.sh
+      - if: failure()
+        run: docker compose logs --tail 100

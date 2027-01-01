@@ -9,7 +9,7 @@
 | [プロセス](./processes.md) | 仮押さえ、購入、変更、払戻し |
 | [DBモデル](./db-model.md) | ER図、区間在庫の表し方の比較、同時予約の測定 |
 | [sql/](./sql) | 実行できるスキーマ、検証シナリオ、測定用スクリプト(PostgreSQL 16) |
-| [app/](./app/README.md) | Spring Boot での実装。SQL の関数との照合、同時実行のテスト |
+| [app/](./app/README.md) | Spring Boot での実装(ログイン、決済、API 仕様)。`docker compose` で起動できる。SQL の関数との照合、同時実行のテスト |
 
 ## 1. この業務の難しさ — 在庫が「席」ではなく「席 × 区間」
 

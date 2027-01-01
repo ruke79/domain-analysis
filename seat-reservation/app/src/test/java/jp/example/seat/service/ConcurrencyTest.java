@@ -5,23 +5,33 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.IntFunction;
 import java.util.stream.Collectors;
 import jp.example.seat.DbTest;
 import jp.example.seat.domain.ReservationException;
+import jp.example.seat.store.ReservationStore;
+import jp.example.seat.store.SeatStore;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 同時に実行しても、二重に売らず、売れる席を残さず、余計な失敗もしないこと。 */
 class ConcurrencyTest extends DbTest {
     static final int THREADS = 24;
     @Autowired ReservationService service;
+    @Autowired SeatStore seats;
+    @Autowired ReservationStore reservations;
+    @Autowired TimeSource time;
+    @Autowired PlatformTransactionManager transactions;
 
     /** 全員が同時に始める。業務上の断りは結果として数え、それ以外の例外(デッドロックなど)はテストを失敗させる。 */
     static Map<String, Long> race(int tasks, IntFunction<Callable<String>> task) throws Exception {
@@ -103,5 +113,37 @@ class ConcurrencyTest extends DbTest {
         at("2026-07-01T10:10+09:00");
         var result = race(THREADS, i -> () -> { service.hold("n" + i, ordinary(run, 1, 6)); return "売れた"; });
         assertThat(result).isEqualTo(Map.of("売れた", 1L, "SOLD_OUT", THREADS - 1L));
+    }
+
+    /**
+     * 席を選んでからロックするまでの間に売れ、その券の変更がもう始まっている場合。
+     * 変更は元の席を放した(未確定)まま席の行を待つ。こちらが行を持ったまま、その確定を待つとデッドロックになる。
+     */
+    @Test
+    void 変更の途中の席を選んでも互いに待ち合わない() throws Exception {
+        long run = train("2026-07-10T10:00+09:00", 6, 1, 0);
+        long id = service.hold("a", ordinary(run, 1, 3)).reservation().reservationId();
+        service.purchase(id);
+        var locked = new CountDownLatch(1);
+        var first = new AtomicBoolean(true);
+        SeatPicker stale = (r, segment, seatClass, now, wait) -> {
+            if (!first.getAndSet(false)) return seats.lockBestSeat(r, segment, seatClass, now, wait);
+            String seat = jdbc.sql("SELECT seat_no FROM run_seat WHERE run_id = :run FOR UPDATE").param("run", r).query(String.class).single();
+            locked.countDown();
+            while (count("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") == 0) Thread.onSpinWait();
+            return Optional.of(seat);
+        };
+        var slow = new ReservationService(seats, reservations, new SeatAllocator(seats, stale, transactions), time);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var hold = pool.submit(() -> {
+                try {
+                    return new TransactionTemplate(transactions).execute(s -> slow.hold("b", ordinary(run, 2, 4)).reservation().seatNo());
+                } catch (ReservationException e) { return e.code.name(); }
+            });
+            locked.await();
+            var change = pool.submit(() -> service.change(id, ordinary(run, 1, 6)).toStation());
+            assertThat(hold.get()).isEqualTo("SOLD_OUT");
+            assertThat(change.get()).isEqualTo(6);
+        }
     }
 }

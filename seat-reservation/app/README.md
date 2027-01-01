@@ -1,34 +1,32 @@
 # 座席予約の実装 — Spring Boot
 
 [設計文書](../overview.md)の UC-01〜05(空席照会、仮押さえ、購入、変更、払戻し)を、1つのアプリケーションとして実装したもの。
-Java 21、Spring Boot 4.2、PostgreSQL 16。列車の登録(UC-06)と調整席の開放(UC-07)、画面、認証、決済との接続は含まない。
+Java 21、Spring Boot 4.2、PostgreSQL 16。列車の登録(UC-06)と調整席の開放(UC-07)、会員登録、画面は含まない。
+決済は購入だけをつなぎ、払戻しの送金は含まない。
 
 ## 1. 動かし方
 
 ```bash
-docker run -d --name seat-db -p 5432:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=seat postgres:16
-docker exec seat-db createdb -U postgres seat_test
-./gradlew test       # seat_test を使う。表を空にしてから始める
-./gradlew bootRun    # seat を使う。起動時に表を作る
+docker compose up --build
 ```
 
-別の端末で見本の列車を入れ、予約する。
+DB、見本の列車と会員、偽の決済会社ごと起動する。別の端末で、ログインから払戻しまでを通して試せる。
 
 ```bash
-docker exec -i seat-db psql -U postgres -d seat < sample-data.sql
-curl -X POST localhost:8080/api/reservations -H 'Content-Type: application/json' -H 'Idempotency-Key: demo-1' \
-  -d '{"runId":1,"fromStation":1,"toStation":4,"seatClass":"ORDINARY"}'
-curl -X POST localhost:8080/api/reservations/1/purchase
+./demo.sh
 ```
 
-接続先は `DB_HOST`、`DB_PORT`、`DB_NAME`、`DB_USER`、`DB_PASSWORD` で変える。
+ブラウザーでは http://localhost:8080/swagger-ui.html で API の仕様を見て、そのまま呼べる。見本の会員は `taro` と `hanako`、
+パスワードはどちらも `demo-password`。支払いは `tok_ok` が成功、`tok_declined` が拒否、`tok_timeout` が「請求はできたのに応答が届かない」。
 
 | API | 結果 |
 |---|---|
-| `GET /api/runs/{列車}/availability?fromStation=&toStation=&seatClass=` | 空席の数 |
+| `POST /api/login` | 30分有効なトークン。以後は `Authorization: Bearer` に付ける |
+| `GET /api/runs/{列車}/availability?fromStation=&toStation=&seatClass=` | 空席の数。ログインは要らない |
 | `POST /api/reservations`(`Idempotency-Key` が必須) | 201 仮押さえ、200 同じ依頼の再送 |
 | `GET /api/reservations/{番号}` | 予約と最新の席 |
-| `POST /api/reservations/{番号}/purchase`、`/change`、`/cancel` | 料金、変更後の席、返金額と手数料 |
+| `POST /api/reservations/{番号}/purchase` | 料金。何度送っても請求は1回 |
+| `POST /api/reservations/{番号}/change`、`/cancel` | 変更後の席、返金額と手数料 |
 
 断るときは `application/problem+json` で理由の `code` を返す。満席や状態の不一致は 409、売れない区間や時刻は 422、
 ロック待ちの時間切れは 503 と `Retry-After`(何も記録していないので、同じ依頼番号で送り直せる)。
@@ -42,6 +40,12 @@ curl -X POST localhost:8080/api/reservations/1/purchase
 | JPA ではなく SQL(`JdbcClient`) | 範囲型、`SKIP LOCKED`、排他制約が中心で、SQL をそのまま読める方が確かめやすい |
 | 規則は Java、席の検索は SQL | 発売日、手数料、状態の判定は Java に置く。空席の検索と料金の照会だけは、`schema.sql` の関数を使う |
 | 時刻は DB に聞く | 複数台で動かすと時計がずれ、仮押さえの期限が台ごとに変わる |
+| 予約番号は UUID、中の連番は出さない | 連番だと他人の番号が分かり、予約の件数も知られる |
+| 他人の予約には 404 | 403 では、その予約があることを知らせてしまう |
+| 依頼番号は会員ごとに分ける | 分けないと、同じ `Idempotency-Key` を送った別の会員に他人の予約を返す |
+| ログインは短命の JWT | サーバーにセッションを持たずに複数台で動かせる。代わりに、配ったトークンは期限まで取り消せない |
+| 決済会社は、トランザクションの外で呼ぶ | 応答を待つ間に、席のロックと DB の接続を持ち続けないため(4節) |
+| 偽の決済会社は demo だけ | 本物の接続を用意しなければ起動しない。うっかり「請求しないまま発券する」状態にならない |
 | 席を探す1回ごとにセーブポイントを置く | 売れていた席のロックを放してから次を探す(次の節) |
 
 `schema.sql` を書き換えると、Flyway は適用済みの DB で起動を止める。設計を固める段階なので DB を作り直す前提にしている。
@@ -52,32 +56,71 @@ SQL の関数と違うのは1点だけで、**同じ依頼番号で内容の違�
 
 ## 3. 実装して見つかった設計の誤り
 
-どちらも `schema.sql` の側にもあり、あわせて直した。
+いずれも `schema.sql` の側にもあり、あわせて直した。
 
 1. **満席に近いとデッドロックが起きる。** 席をロックしたら既に売れていた場合に、そのロックを持ったまま次の席を待っていた。
    経緯と測定は [DBモデル 3-③](../db-model.md) にある
 2. **発車した列車や発売前の列車へ変更できた。** 発車と発売開始を、予約のときしか確かめていなかった
+3. **変更が混ざると、まれにデッドロックが起きる。** 変更は元の席を放した(未確定)まま次の席を待つ。別の予約が古い情報でその席を選ぶと、
+   席の行をロックしたまま、変更の確定を待ってしまう。1 を直した後の試験は予約と取消だけだったので見えず、混在のテストが時々失敗して分かった。
+   記録の直前に席を見直し、売れていれば待たずに席を放す([DBモデル 3-③](../db-model.md))
 
-## 4. テスト
+## 4. 購入と決済
+
+```mermaid
+sequenceDiagram
+  participant C as 端末
+  participant A as アプリ
+  participant D as DB
+  participant P as 決済会社
+  C->>A: 購入
+  A->>D: 試行を記録(PENDING)して確定
+  A->>P: 請求(試行の番号を付ける)
+  Note over A,D: 待つ間はロックも接続も持たない
+  P-->>A: 請求できた
+  A->>D: 期限を見直して発券(CAPTURED)
+  alt 待つ間に期限が切れた、または取り消された
+    A->>D: CANCELLING
+    A->>P: 請求の取消
+    A->>D: CANCELLED
+  end
+```
+
+| 起きること | 扱い |
+|---|---|
+| 断られた | 仮押さえは残る。別の支払方法で送り直せる |
+| 応答が届かない | 失敗とはみなさず 503。同じ購入を送り直すと、同じ番号で請求を確かめる |
+| 応答のないまま期限が切れた、アプリが落ちた | 10秒ごとの後始末が請求を取り消す。取消に失敗したら、成功するまで繰り返す |
+| 後始末の後に、遅れて請求が届いた | 取り消した番号の請求は、決済会社が断る前提。**この保証がない会社につなぐなら、後から照合する処理が要る** |
+
+## 5. テスト
 
 | テスト | 確かめること |
 |---|---|
 | `ReservationServiceTest` | 業務ルール。`scenario.sql` と同じ場面を含む |
 | `SqlEquivalenceTest` | 無作為な操作 2,400手を SQL の関数と Java の両方で行い、1手ごとの結果と、最後の状態・割り当て・入出金が一致する。発売日は8年分の全日、手数料は 3,000件 |
 | `ConcurrencyTest` | 24スレッドで同時に実行して、席の数だけ売れる、二重に売らない、デッドロックしない、同じ依頼番号なら席は1つ |
-| `ReservationApiTest` | HTTP の状態コードと `code`。ロック待ちの時間切れで何も残らない |
+| `PurchaseServiceTest` | 決済の途中の期限切れ、取消、応答なし、再送、後始末。同時に混ぜても、請求の残高と売上が一致する |
+| `ReservationApiTest` | HTTP の状態コードと `code`。他人の予約と未ログインを断る。ロック待ちの時間切れで何も残らない |
 
 DB の動きを確かめるテストなので、代用品ではなく実際の PostgreSQL を使う。
 
-## 5. 方式ごとの測定
+```bash
+docker run -d --name seat-test-db -p 5432:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=seat_test postgres:16
+./gradlew test       # 表を空にしてから始める
+```
+
+接続先は `DB_HOST`、`DB_PORT`、`DB_USER`、`DB_PASSWORD` で変える。CI は、上の `docker compose` と `demo.sh` も実行する。
+
+## 6. 方式ごとの測定
 
 17駅・1,300席の列車1本に、16スレッドで8秒間、仮押さえを続けた(`./gradlew bench`)。
 
 | 方式 | 件数/秒 | デッドロック |
 |---|---|---|
-| 席の行を `SKIP LOCKED`(採用) | **364** | 0 |
-| ロックなし。排他制約だけ | 189 | 3件 |
-| 列車の行を `FOR UPDATE` | 105 | 0 |
+| 席の行を `SKIP LOCKED`(採用) | **401** | 0 |
+| ロックなし。排他制約だけ | 206 | 6件 |
+| 列車の行を `FOR UPDATE` | 127 | 0 |
 
 - 同じ機械で測った SQL の関数は、順に 552、9、306件/秒だった。Java は1件の予約で DB と何度も往復するので遅い。
   往復の間も列車のロックを持つ「列車の行」の方式が、最も大きく落ちた
@@ -85,8 +128,8 @@ DB の動きを確かめるテストなので、代用品ではなく実際の P
   ぶつかったときに自分の行を引き下げてから相手を待つからである。それでもデッドロックは残る
 - 4コアの共有環境で、アプリと DB が同じ機械にある。1回ずつの測定で、**比を見る**ためのもの。HTTP の処理は含まない
 
-## 6. 残っている課題
+## 7. 残っている課題
 
-- 認証がない。予約番号が連番なので、このまま公開すると他人の予約を操作できる
-- 購入は、決済が済んだ前提で入金を記録する。実際の決済では、支払の途中で仮押さえの期限が切れた場合の返金が要る
-- 購入・変更・取消には依頼番号がない。二重には処理されないが、応答を受け取れなかった端末は `GET` で結果を確かめる必要がある
+- **払戻しと、変更の差額は、決済会社につないでいない。** 入出金の表に記録するだけで、実際の返金や追加の請求はしない
+- ログインの試行回数を制限していない。公開するなら要る。会員登録の画面もなく、会員は DB に直接入れる
+- 変更・取消には依頼番号がない。二重には処理されないが、応答を受け取れなかった端末は `GET` で結果を確かめる必要がある

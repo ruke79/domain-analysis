@@ -1,4 +1,4 @@
-"""満席に近い列車で予約と取消を同時に続け、デッドロックが起きないことを確かめる。
+"""満席に近い列車で予約と購入と変更と取消を同時に続け、デッドロックが起きないことを確かめる。
 
 使い方: schema.sql を流した空の DB に対して python3 verify/near_full.py <DB名> [秒数] [接続数]
 接続先は PGHOST などの環境変数で指定する。pgbench(PostgreSQL 15 以降)を使う。
@@ -6,6 +6,7 @@
 
 席に余裕がある測定(sql/bench.pgbench)では見えない。探した席をロックしたら既に売れていた、という場面が
 続くときに、前の席のロックを持ったまま次の席を待つ実装だと、互いに待ち合ってデッドロックになる。
+変更を混ぜるのは、元の席を放した(未確定)まま次の席を待つ、予約や取消にはない待ち方をするためである。
 """
 import re
 import subprocess
@@ -29,8 +30,26 @@ BEGIN
   SELECT reservation_id INTO v_id FROM reservation WHERE status = 'HELD' ORDER BY random() LIMIT 1 FOR UPDATE SKIP LOCKED;
   IF FOUND THEN PERFORM cancel_reservation(v_id, '2029-12-20'); END IF;
 END $$;
+INSERT INTO fare SELECT a, b, 'ORDINARY', '[2029-01-01,)', 1000 FROM generate_series(1,10) a, generate_series(1,10) b WHERE a < b;
+-- 予約して購入し、確定してから別の区間へ変更する。満席は正常な結果
+CREATE PROCEDURE test_change(p_from int, p_len int) LANGUAGE plpgsql AS $$
+DECLARE v_id bigint;
+BEGIN
+  BEGIN
+    v_id := (hold_seat(gen_random_uuid()::text, 1, p_from, least(10, p_from + p_len), 'ORDINARY', '2029-12-20')).reservation_id;
+  EXCEPTION WHEN no_data_found THEN RETURN;
+  END;
+  PERFORM purchase(v_id, '2029-12-20');
+  COMMIT;
+  BEGIN
+    PERFORM change_reservation(v_id, 1, 1 + p_len % 9, 10, 'ORDINARY', '2029-12-20');
+  EXCEPTION WHEN no_data_found THEN NULL;
+  END;
+  COMMIT;
+  PERFORM cancel_reservation(v_id, '2029-12-20');
+END $$;
 """
-SCRIPT = "\\set f random(1, 9)\n\\set l random(1, 9)\nSELECT test_hold(:f, :l);\n\\if :f < 7\nSELECT test_cancel();\n\\endif\n"
+SCRIPT = "\\set f random(1, 9)\n\\set l random(1, 9)\nSELECT test_hold(:f, :l);\n\\if :f < 7\nSELECT test_cancel();\n\\endif\n\\if :l < 5\nCALL test_change(:f, :l);\n\\endif\n"
 CHECK = """
 SELECT (SELECT count(*) FROM seat_allocation a JOIN seat_allocation b ON a.seat_no = b.seat_no AND a.allocation_id < b.allocation_id AND a.segment && b.segment
         WHERE a.released_at IS NULL AND b.released_at IS NULL),

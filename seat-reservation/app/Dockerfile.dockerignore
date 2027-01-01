@@ -1,0 +1,7 @@
+*
+!sql/schema.sql
+!app/gradlew
+!app/build.gradle
+!app/settings.gradle
+!app/gradle
+!app/src/main
