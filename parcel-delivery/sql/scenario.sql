@@ -65,7 +65,20 @@ INSERT INTO delivery_notice (device_id, device_seq, channel, sent_at, succeeded)
 SELECT parcel_id, method, failed AS "失敗した通知" FROM notice_missing;
 DO $$ BEGIN ASSERT (SELECT array_agg(parcel_id) FROM notice_missing) = ARRAY[8]::bigint[]; END $$;
 
-\echo '--- 8. 拒否されるべき操作'
+\echo '--- 8. 時計が20分遅れた端末の配達完了も、正しい順に並ぶ'
+INSERT INTO parcel (tracking_no, contracted_on, declared_value) VALUES ('000000000777','2027-04-01',5000);
+INSERT INTO device (name) VALUES ('正しい端末'),('20分遅れた端末');
+SELECT receive_scans(jsonb_build_array(jsonb_build_object('device_id',(SELECT device_id FROM device WHERE name='正しい端末'),'device_seq',1,'tracking_no','000000000777','kind','OUT_FOR_DELIVERY','occurred_at','2027-04-05T10:00+09')),
+                     '2027-04-05 10:00:01','2027-04-05 10:00:03') \g /dev/null
+-- 実際は10:10の配達。端末の時計では 9:50
+SELECT receive_scans(e,'2027-04-05 09:50:05','2027-04-05 10:10:07') AS "新規", receive_scans(e,'2027-04-05 09:58:00','2027-04-05 10:18:03') AS "再送"
+FROM (SELECT jsonb_build_array(jsonb_build_object('device_id',device_id,'device_seq',1,'tracking_no','000000000777','kind','DELIVERED','method','IN_PERSON','occurred_at','2027-04-05T09:50+09')) AS e FROM device WHERE name='20分遅れた端末') x;
+SELECT s.kind, s.occurred_at, e.clock_offset FROM parcel_status s JOIN scan_event e USING (device_id, device_seq) JOIN parcel p ON p.parcel_id = s.parcel_id WHERE p.tracking_no = '000000000777';
+DO $$ BEGIN
+  ASSERT (SELECT (s.kind, s.occurred_at) = ('DELIVERED', '2027-04-05 10:10:02+09'::timestamptz) FROM parcel_status s JOIN parcel USING (parcel_id) WHERE tracking_no = '000000000777');
+END $$;
+
+\echo '--- 9. 拒否されるべき操作'
 SELECT pg_temp.must_fail(q,e) AS "結果" FROM (VALUES
  ($$SELECT receive_scans('[{"device_id":2,"device_seq":1,"tracking_no":"000000000002","kind":"ABSENT","occurred_at":"2027-04-02T09:00+09"}]')$$,'記録できない'),
  ($$SELECT receive_scans('[{"device_id":2,"device_seq":9,"tracking_no":"999999999999","kind":"ABSENT","occurred_at":"2027-04-02T09:00+09"}]')$$,'記録できない'),

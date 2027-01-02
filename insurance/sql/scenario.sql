@@ -8,7 +8,7 @@ INSERT INTO agency (agency_code, name) VALUES ('A001','見本代理店');
 SELECT issue_policy('P-0001', 1, 1, '2026-04-01 16:00', 20, 0, 'MONTHLY', 1,
   '{"registration_no":"見本300あ1111","driver_age_cond":26,"usage_type":"LEISURE","vehicle_insured":1500000,"vehicle_deductible":50000}',
   'agent01', p_recorded_at => '2026-03-20 10:00') \g /dev/null
-INSERT INTO premium_receipt (policy_id, received_at, amount) VALUES (1,'2026-03-25 12:00',52000);
+INSERT INTO premium_receipt (policy_id, request_id, received_at, amount) VALUES (1,'RCV-1','2026-03-25 12:00',52000);
 
 -- 6/10 に納車、6/18 に事故、6/25 に車両入替を記録(効力は 6/10 へ遡る)
 INSERT INTO accident (accident_no, policy_id, occurred_at, reported_at)

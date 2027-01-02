@@ -135,6 +135,8 @@ CREATE TABLE review_result (
   reason      text NOT NULL,
   notified_on date NOT NULL,
   FOREIGN KEY (claim_id, act_id) REFERENCES claim_line,
+  -- 同じ通知を二度取り込んでも、減点を二重にしない。取り込みは ON CONFLICT DO NOTHING で行う
+  CONSTRAINT notice_once UNIQUE NULLS NOT DISTINCT (claim_id, act_id, outcome, notified_on),
   CHECK (CASE outcome WHEN 'RETURNED' THEN act_id IS NULL AND points = 0
                       WHEN 'REDUCED'  THEN act_id IS NOT NULL AND points < 0
                       ELSE act_id IS NOT NULL AND points > 0 END)
@@ -226,7 +228,9 @@ BEGIN
     ELSE
       SELECT r.rule_id INTO v_rule
       FROM exclusive_rule r
-      JOIN claim_line l ON l.claim_id = p_claim_id AND l.claimed_qty > 0
+      -- 同じ月に保険が変わると請求は分かれるが、背反は患者の1か月で見る
+      JOIN latest_claim lc ON lc.patient_id = c.patient_id AND lc.service_month = c.service_month
+      JOIN claim_line l ON l.claim_id = lc.claim_id AND l.claimed_qty > 0
       JOIN act y ON y.act_id = l.act_id
       WHERE r.valid @> a.performed_on
         AND ((r.item_a = a.item_code AND r.item_b = y.item_code) OR (r.item_b = a.item_code AND r.item_a = y.item_code))

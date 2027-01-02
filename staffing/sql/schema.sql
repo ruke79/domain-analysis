@@ -65,6 +65,7 @@ CREATE TABLE employment (
 -- 労働者派遣契約(個別契約)。抵触日の通知は、新規・更新を問わず契約のたびに受ける
 CREATE TABLE individual_contract (
   contract_id  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  contract_no  text NOT NULL UNIQUE,                 -- 契約書の番号。再送しても契約を増やさない
   workplace_id bigint NOT NULL REFERENCES workplace,
   notice_id    bigint NOT NULL UNIQUE REFERENCES limit_notice,
   concluded_at timestamptz NOT NULL
@@ -162,15 +163,20 @@ WHERE n.limit_date > h.limit_date;
 
 -- ⑤ 契約の締結 -------------------------------------------------------
 -- 通知を受けてから契約を結ぶ
-CREATE FUNCTION conclude_contract(p_workplace bigint, p_limit_date date, p_notified_at timestamptz, p_concluded_at timestamptz)
+CREATE FUNCTION conclude_contract(p_contract_no text, p_workplace bigint, p_limit_date date, p_notified_at timestamptz, p_concluded_at timestamptz)
 RETURNS bigint LANGUAGE plpgsql AS $$
 DECLARE v_notice bigint; v_id bigint;
 BEGIN
   IF p_notified_at IS NULL OR p_notified_at > p_concluded_at THEN
     RAISE EXCEPTION '契約の前に、抵触日の通知を受けていない';
   END IF;
+  -- 同じ事業所の契約を1つずつ処理する。同じ番号の依頼が同時に来ても、後の方は確定した契約を見つける
+  UPDATE workplace SET revision = revision + 1 WHERE workplace_id = p_workplace;
+  SELECT c.contract_id INTO v_id FROM individual_contract c JOIN limit_notice n USING (notice_id)
+   WHERE c.contract_no = p_contract_no AND (c.workplace_id, n.limit_date, n.received_at, c.concluded_at) = (p_workplace, p_limit_date, p_notified_at, p_concluded_at);
+  IF FOUND THEN RETURN v_id; END IF;                 -- 再送。番号が同じで内容が違えば、下の一意制約で止まる
   INSERT INTO limit_notice (workplace_id, limit_date, received_at) VALUES (p_workplace, p_limit_date, p_notified_at) RETURNING notice_id INTO v_notice;
-  INSERT INTO individual_contract (workplace_id, notice_id, concluded_at) VALUES (p_workplace, v_notice, p_concluded_at) RETURNING contract_id INTO v_id;
+  INSERT INTO individual_contract (contract_no, workplace_id, notice_id, concluded_at) VALUES (p_contract_no, p_workplace, v_notice, p_concluded_at) RETURNING contract_id INTO v_id;
   RETURN v_id;
 END $$;
 

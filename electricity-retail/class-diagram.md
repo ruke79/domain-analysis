@@ -76,6 +76,7 @@ classDiagram
     +asOf
     +total
     +charge
+    +inputs
   }
   class BillLine {
     +kind

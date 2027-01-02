@@ -97,6 +97,7 @@ erDiagram
   PREMIUM_RECEIPT {
     bigint receipt_id PK
     bigint policy_id FK
+    text request_id UK
     timestamptz received_at
     numeric amount
   }

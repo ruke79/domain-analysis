@@ -120,6 +120,7 @@ CREATE TABLE premium_entry (
 
 CREATE TABLE premium_receipt (
   receipt_id  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  request_id  text NOT NULL UNIQUE,   -- 収納機関が付けた番号。入金の通知を再送されても二重に計上しない
   policy_id   bigint NOT NULL REFERENCES policy,
   received_at timestamptz NOT NULL,
   amount      numeric(12,0) NOT NULL CHECK (amount > 0)

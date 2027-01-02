@@ -60,7 +60,16 @@ INSERT INTO reading_day VALUES (2,'2026-04-15','CONFIRMED','2026-05-20',ARRAY[0.
 SELECT issue_bill(2,'2026-05-21') AS "金額の変わらない訂正";
 DO $$ BEGIN ASSERT NOT EXISTS (SELECT FROM rebill_needed) AND (SELECT count(*) FROM bill WHERE period_id=2) = 2; END $$;
 
-\echo '--- 5. 拒否されるべき操作'
+\echo '--- 5. 市場価格の訂正。市場連動の契約だけが再計算の対象になる'
+INSERT INTO market_price VALUES ('2026-04-15','2026-05-25',array_fill(50::numeric, ARRAY[48]));
+SELECT * FROM rebill_needed;
+DO $$ BEGIN ASSERT (SELECT array_agg(period_id) FROM rebill_needed) = ARRAY[3]::bigint[]; END $$;
+-- 訂正が届く前の時点で何度計算しても、版は増えない
+SELECT issue_bill(3,'2026-05-24') AS "訂正の前の時点", issue_bill(3,'2026-05-24') AS "もう一度", issue_bill(3,'2026-05-26') AS "差額";
+-- 0.25kWh × (36コマ × 40円 + 12コマ × 25円) = 435円
+DO $$ BEGIN ASSERT (SELECT array_agg(charge ORDER BY version) FROM bill WHERE period_id=3) = ARRAY[9394,435]::numeric[] AND NOT EXISTS (SELECT FROM rebill_needed); END $$;
+
+\echo '--- 6. 拒否されるべき操作'
 SELECT pg_temp.must_fail(q,e) AS "結果" FROM (VALUES
  ($$INSERT INTO contract (point_id,customer,plan_id,term) VALUES (1,'x',1,'[2026-06-01,)')$$,'one_contract_per_point'),
  ($$UPDATE switch_request SET status='CANCELLED' WHERE request_id='SW-1'$$,'ACTIVE から CANCELLED'),

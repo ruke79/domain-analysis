@@ -19,7 +19,7 @@ CREATE SEQUENCE test_seq;
 -- 採用した関数の定義から、記録する順だけを変えた版を作る。
 -- ORDER BY を消すだけでは足りない。実行計画が荷物の表を端から読むと、偶然に順序がそろう
 DO $do$
-DECLARE v_src text := pg_get_functiondef('receive_scans(jsonb)'::regprocedure); v_old text := 'ORDER BY p.parcel_id, e.occurred_at';
+DECLARE v_src text := pg_get_functiondef('receive_scans'::regproc); v_old text := 'ORDER BY p.parcel_id, e.occurred_at';
 BEGIN
   IF position(v_old IN v_src) = 0 THEN RAISE EXCEPTION '並べ替えの箇所が見つからない'; END IF;
   EXECUTE replace(replace(v_src, v_old, 'ORDER BY e.device_seq'), 'receive_scans(', 'receive_scans_by_seq(');

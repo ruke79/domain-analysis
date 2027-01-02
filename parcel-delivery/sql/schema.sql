@@ -5,7 +5,11 @@ CREATE EXTENSION IF NOT EXISTS btree_gist;
 -- ① 拠点・人・端末 ---------------------------------------------------
 CREATE TABLE depot  (depot_id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL);
 CREATE TABLE driver (driver_id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL);
-CREATE TABLE device (device_id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL);
+CREATE TABLE device (
+  device_id    int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  name         text NOT NULL,
+  clock_offset interval NOT NULL DEFAULT '0'       -- 端末の時計に足すと正しい時刻になる差。遅れていれば正
+);
 
 -- ② 約款と運送契約 ---------------------------------------------------
 CREATE TABLE terms_version (                       -- 約款の版。契約した日で決まる
@@ -55,9 +59,10 @@ CREATE TABLE scan_event (
   method      text CHECK (method IN ('IN_PERSON','UNATTENDED','LOCKER')),
   depot_id    int REFERENCES depot,
   driver_id   int REFERENCES driver,
-  occurred_at timestamptz NOT NULL,                -- 端末で読み取った時刻
+  occurred_at timestamptz NOT NULL,                -- 読み取った時刻(時計の差を補正済み)
   received_at timestamptz NOT NULL DEFAULT clock_timestamp(),   -- サーバーに届いた時刻
   place       text,                                -- 置き配で実際に置いた場所
+  clock_offset interval NOT NULL DEFAULT '0',      -- 補正に使った差。端末の元の時刻は occurred_at - clock_offset
   PRIMARY KEY (device_id, device_seq),
   CHECK (place IS NULL OR method = 'UNATTENDED'),
   CHECK ((kind = 'DELIVERED') = (method IS NOT NULL)),
@@ -95,20 +100,35 @@ END $$;
 CREATE TRIGGER project_status AFTER INSERT ON scan_event FOR EACH ROW EXECUTE FUNCTION project_status();
 
 -- 端末からの一括受信。戻り値は新しく記録した件数。
+-- p_sent_at は、送信した瞬間の端末の時計。届いた時刻との差で、読み取り時刻を補正する。
 -- 同じ連番で中身が違えば、端末の初期化などの異常なので止める。荷物の順に入れてデッドロックを避ける
-CREATE FUNCTION receive_scans(p_events jsonb) RETURNS int LANGUAGE plpgsql AS $$
-DECLARE v_n int;
+CREATE FUNCTION receive_scans(p_events jsonb, p_sent_at timestamptz DEFAULT NULL, p_received_at timestamptz DEFAULT clock_timestamp())
+RETURNS int LANGUAGE plpgsql AS $$
+DECLARE v_n int; v_devices int[]; v_offset interval := '0'; v_known interval;
 BEGIN
-  INSERT INTO scan_event (device_id, device_seq, parcel_id, kind, method, depot_id, driver_id, occurred_at, place)
-  SELECT e.device_id, e.device_seq, p.parcel_id, e.kind, e.method, e.depot_id, e.driver_id, e.occurred_at, e.place
+  IF p_sent_at IS NOT NULL THEN
+    SELECT array_agg(DISTINCT (e->>'device_id')::int) INTO v_devices FROM jsonb_array_elements(p_events) e;
+    IF cardinality(v_devices) <> 1 THEN RAISE EXCEPTION '時計の補正は端末ごとに送る'; END IF;
+    SELECT clock_offset INTO STRICT v_known FROM device WHERE device_id = v_devices[1] FOR NO KEY UPDATE;
+    v_offset := p_received_at - p_sent_at;
+    -- 通信の遅れのぶれ(数秒)で補正値を動かすと、同じ端末の読み取りの前後が入れ替わる。1分以上変わったときだけ改める
+    IF greatest(v_offset - v_known, v_known - v_offset) < interval '1 minute' THEN
+      v_offset := v_known;
+    ELSE
+      UPDATE device SET clock_offset = v_offset WHERE device_id = v_devices[1];
+    END IF;
+  END IF;
+  INSERT INTO scan_event (device_id, device_seq, parcel_id, kind, method, depot_id, driver_id, occurred_at, received_at, place, clock_offset)
+  SELECT e.device_id, e.device_seq, p.parcel_id, e.kind, e.method, e.depot_id, e.driver_id, e.occurred_at + v_offset, p_received_at, e.place, v_offset
   FROM jsonb_to_recordset(p_events) e(device_id int, device_seq bigint, tracking_no text, kind text, method text, depot_id int, driver_id int, occurred_at timestamptz, place text)
   JOIN parcel p USING (tracking_no) ORDER BY p.parcel_id, e.occurred_at
   ON CONFLICT (device_id, device_seq) DO NOTHING;
   GET DIAGNOSTICS v_n = ROW_COUNT;
+  -- 再送は、補正する前の時刻で比べる。送り直すまでに補正値が変わっていることがある
   IF EXISTS (SELECT 1 FROM jsonb_to_recordset(p_events) e(device_id int, device_seq bigint, tracking_no text, kind text, occurred_at timestamptz)
              LEFT JOIN parcel p USING (tracking_no)
              LEFT JOIN scan_event s ON s.device_id = e.device_id AND s.device_seq = e.device_seq
-             WHERE (s.parcel_id, s.kind, s.occurred_at) IS DISTINCT FROM (p.parcel_id, e.kind, e.occurred_at)) THEN
+             WHERE (s.parcel_id, s.kind, s.occurred_at - s.clock_offset) IS DISTINCT FROM (p.parcel_id, e.kind, e.occurred_at)) THEN
     RAISE EXCEPTION '記録できない読み取りがある(未登録の送り状番号、または同じ連番で内容が違う)';
   END IF;
   RETURN v_n;

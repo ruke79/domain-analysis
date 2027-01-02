@@ -67,7 +67,20 @@ SELECT * FROM split_charge(:c4);
 SELECT settle_copay(2,'2026-06-01') AS "公費が後から分かった", settle_copay(2,'2026-06-01') AS "もう一度実行";
 DO $$ BEGIN ASSERT (SELECT array_agg(amount ORDER BY entry_id) FROM copay_entry) = ARRAY[950,-750]::numeric[]; END $$;
 
-\echo '--- 7. 拒否されるべき操作'
+\echo '--- 7. 月の途中で保険が変わっても、同じ月の背反は請求をまたいで見る'
+INSERT INTO patient (birth_date) VALUES ('1980-01-01');
+INSERT INTO coverage (patient_id,insurer_no,share_pct,valid) VALUES (3,'I-1',30,'[2024-01-01,2026-07-16)'),(3,'I-2',30,'[2026-07-16,)');
+INSERT INTO act (patient_id,performed_on,item_code,qty) VALUES (3,'2026-07-05','S02',1),(3,'2026-07-20','S03',1),(3,'2026-07-20','S01',1);
+SELECT open_claim(3,coverage_id,'2026-07-01') FROM coverage WHERE patient_id = 3 ORDER BY coverage_id \g /dev/null
+SELECT g.insurer_no, a.performed_on, a.item_code, l.claimed_qty AS "算定", l.reason FROM claim_line l JOIN claim USING (claim_id) JOIN coverage g USING (coverage_id) JOIN act a USING (act_id)
+WHERE a.patient_id = 3 ORDER BY a.act_id;
+DO $$ BEGIN ASSERT (SELECT array_agg(claimed_qty ORDER BY act_id) FROM claim_line JOIN act USING (act_id) WHERE patient_id = 3) = ARRAY[1,0,1]; END $$;
+
+\echo '--- 8. 同じ査定の通知を二度取り込んでも、減点は1回'
+INSERT INTO review_result (claim_id,act_id,outcome,points,reason,notified_on) VALUES (:c2,9,'REDUCED',-500,'適応外','2026-09-05') ON CONFLICT DO NOTHING;
+DO $$ BEGIN ASSERT (SELECT adjusted_points FROM claim_status WHERE claim_id = 2) = -500; END $$;
+
+\echo '--- 9. 拒否されるべき操作'
 SELECT pg_temp.must_fail(q,e) AS "結果" FROM (VALUES
  ($$SELECT calculate_claim(1)$$,'提出済み'),
  ($$UPDATE claim SET service_month='2026-07-01' WHERE claim_id=1$$,'提出済み'),

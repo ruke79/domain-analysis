@@ -134,6 +134,7 @@ CREATE TABLE bill (                                                -- 計算し�
   as_of     timestamptz NOT NULL,                                  -- この時点までに届いたデータで計算した
   total     numeric(10,0) NOT NULL,
   charge    numeric(10,0) NOT NULL,                                -- 今回請求する額(前の版との差額)
+  inputs    timestamptz[] NOT NULL,                                -- 実際に使ったデータの版(bill_inputs)
   PRIMARY KEY (period_id, version)
 );
 CREATE TABLE bill_line (
@@ -218,24 +219,43 @@ BEGIN
   FROM monthly_rate m WHERE m.months @> b.bill_month ORDER BY m.kind;
 END $$;
 
--- 請求した後に確定値が訂正され、計算し直しが必要な期間
-CREATE VIEW rebill_needed AS
-SELECT DISTINCT p.period_id FROM billing_period p JOIN contract c USING (contract_id)
-JOIN LATERAL (SELECT as_of FROM bill WHERE period_id = p.period_id ORDER BY version DESC LIMIT 1) l ON true
-JOIN reading_day r ON r.point_id = c.point_id AND p.period @> r.use_date AND r.kind = 'CONFIRMED' AND r.received_at > l.as_of;
+-- 計算に使う確定値(と市場価格)の版。日付の順に、届いた時刻を並べる
+CREATE FUNCTION bill_inputs(p_period_id bigint, p_as_of timestamptz) RETURNS timestamptz[] LANGUAGE sql STABLE AS $$
+  SELECT ARRAY(
+    SELECT x.at FROM billing_period p JOIN contract c USING (contract_id) JOIN plan l USING (plan_id)
+    CROSS JOIN LATERAL (
+      (SELECT DISTINCT ON (r.use_date) 1 AS src, r.use_date, r.received_at AS at FROM reading_day r
+       WHERE r.point_id = c.point_id AND r.use_date >= lower(p.period) AND r.use_date < upper(p.period) AND r.kind = 'CONFIRMED' AND r.received_at <= p_as_of
+       ORDER BY r.use_date, r.received_at DESC)
+      UNION ALL
+      (SELECT DISTINCT ON (m.use_date) 2, m.use_date, m.received_at FROM market_price m
+       WHERE l.market AND m.use_date >= lower(p.period) AND m.use_date < upper(p.period) AND m.received_at <= p_as_of
+       ORDER BY m.use_date, m.received_at DESC)) x
+    WHERE p.period_id = p_period_id ORDER BY x.src, x.use_date)
+$$;
 
--- 請求の作成・再計算。訂正が届いていなければ版を足さない。
--- 訂正があれば金額が同じでも版を足す(足さないと、いつまでも再計算の対象に残る)
+-- 請求した後に確定値か市場価格が訂正され、計算し直しが必要な期間。
+-- 「as_of より後に届いたか」では比べない。計算中にまだ確定していなかった訂正は、届いた時刻が as_of より前でも
+-- 計算に入っていないので、時刻の比較では永久に見つからない。実際に使った版と比べる
+CREATE VIEW rebill_needed AS
+SELECT b.period_id FROM (SELECT DISTINCT ON (period_id) period_id, inputs FROM bill ORDER BY period_id, version DESC) b
+WHERE b.inputs IS DISTINCT FROM bill_inputs(b.period_id, 'infinity');
+
+-- 請求の作成・再計算。使うデータも金額も前回と同じなら版を足さない。
+-- データが変わっていれば金額が同じでも版を足す(足さないと、いつまでも再計算の対象に残る)
 CREATE FUNCTION issue_bill(p_period_id bigint, p_as_of timestamptz) RETURNS numeric LANGUAGE plpgsql AS $$
-DECLARE v_last bill; v_total numeric; v_ver int;
+DECLARE v_last bill; v_total numeric; v_ver int; v_lines jsonb; v_inputs timestamptz[];
 BEGIN
   UPDATE contract SET revision = revision + 1 WHERE contract_id = (SELECT contract_id FROM billing_period WHERE period_id = p_period_id);
   SELECT * INTO v_last FROM bill WHERE period_id = p_period_id ORDER BY version DESC LIMIT 1;
   IF v_last.as_of > p_as_of THEN RAISE EXCEPTION '前回より古い時点では計算できない'; END IF;
-  SELECT floor(sum(amount)) INTO v_total FROM calc_lines(p_period_id, p_as_of);
-  IF v_last.total = v_total AND NOT EXISTS (SELECT 1 FROM rebill_needed WHERE period_id = p_period_id) THEN RETURN 0; END IF;
+  -- 合計・明細・使った版を1つの文で求める。文を分けると、間に確定した訂正で互いに食い違う
+  SELECT floor(sum(l.amount)), jsonb_agg(to_jsonb(l) ORDER BY l.line_no), bill_inputs(p_period_id, p_as_of) INTO v_total, v_lines, v_inputs
+  FROM calc_lines(p_period_id, p_as_of) WITH ORDINALITY l(kind, detail, qty, amount, line_no);
+  IF v_last.total = v_total AND v_last.inputs = v_inputs THEN RETURN 0; END IF;
   v_ver := coalesce(v_last.version, 0) + 1;
-  INSERT INTO bill VALUES (p_period_id, v_ver, p_as_of, v_total, v_total - coalesce(v_last.total, 0));
-  INSERT INTO bill_line SELECT p_period_id, v_ver, row_number() OVER (), kind, detail, qty, amount FROM calc_lines(p_period_id, p_as_of);
+  INSERT INTO bill (period_id, version, as_of, total, charge, inputs) VALUES (p_period_id, v_ver, p_as_of, v_total, v_total - coalesce(v_last.total, 0), v_inputs);
+  INSERT INTO bill_line (period_id, version, line_no, kind, detail, qty, amount)
+  SELECT p_period_id, v_ver, l.line_no, l.kind, l.detail, l.qty, l.amount FROM jsonb_to_recordset(v_lines) l(line_no int, kind text, detail text, qty numeric, amount numeric);
   RETURN v_total - coalesce(v_last.total, 0);
 END $$;
