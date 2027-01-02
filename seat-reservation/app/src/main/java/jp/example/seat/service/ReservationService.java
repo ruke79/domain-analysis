@@ -70,7 +70,15 @@ public class ReservationService {
         return get(id);
     }
 
-    /** 購入。@return 受け取る料金 */
+    /** 期限内の仮押さえの料金。請求の前に確かめる。 */
+    @Transactional(readOnly = true)
+    public int fareOfHold(long id) {
+        Allocation held = reservations.allocations(id).getLast();
+        if (!held.active() || held.holdUntil() == null || !held.holdUntil().isAfter(time.now())) throw new ReservationException(ErrorCode.HOLD_EXPIRED);
+        return held.requireFare();
+    }
+
+    /** 発券。決済が済んでから呼ぶ({@link PurchaseService})。@return 受け取った料金 */
     @Transactional
     public int purchase(long id) {
         requireStatus(id, "HELD");

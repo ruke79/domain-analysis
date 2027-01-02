@@ -25,13 +25,14 @@ public abstract class DbTest {
     @TestConfiguration
     static class FixedTime {
         @Bean @Primary TimeSource fixedTime() { return NOW::get; }
+        @Bean TestGateway testGateway() { return new TestGateway(); }
     }
 
     @Autowired protected JdbcClient jdbc;
 
     @BeforeEach
     void emptyTables() {
-        jdbc.sql("TRUNCATE station, train_run, train_stop, run_seat, fare, reservation, seat_allocation, payment_entry RESTART IDENTITY CASCADE").update();
+        jdbc.sql("TRUNCATE station, train_run, train_stop, run_seat, fare, reservation, seat_allocation, payment_entry, member RESTART IDENTITY CASCADE").update();
         jdbc.sql("INSERT INTO station SELECT g, '駅' || g FROM generate_series(1, 20) g").update();
         // 料金は 1駅間 800円 + 1,000円。GREEN は 2,000円増し
         jdbc.sql("""

@@ -317,8 +317,9 @@ END $$;
 -- 現在の記録に照らして、この契約で受け取るべき保険料の総額。
 -- 版ごとに 年間保険料 ×(始まりの未経過割合 − 終わりの未経過割合)を足す。
 -- 満期より前に終わる版は解約なので、終わりの割合だけ解約の規則で求める
+-- 先に6桁で丸めるのは、1/12 が割り切れず、ちょうど半分の額がわずかにずれて、四捨五入の向きが変わるのを防ぐため
 CREATE FUNCTION premium_due(p_policy_id bigint) RETURNS numeric LANGUAGE sql STABLE AS $$
-  SELECT coalesce(round(sum(s.annual_premium * (s.u_from - s.u_to)) / max(s.rounding_unit)) * max(s.rounding_unit), 0)
+  SELECT coalesce(round(round(sum(s.annual_premium * (s.u_from - s.u_to)), 6) / max(s.rounding_unit)) * max(s.rounding_unit), 0)
   FROM (
     SELECT v.annual_premium, r.rounding_unit,
            unexpired_ratio(r.change_method, p.insurance_period, lower(v.valid_period)) AS u_from,

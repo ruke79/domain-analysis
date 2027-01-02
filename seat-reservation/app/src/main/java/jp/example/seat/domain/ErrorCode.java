@@ -10,7 +10,10 @@ public enum ErrorCode {
     HOLD_EXPIRED(409, "仮押さえの期限切れ"),
     INVALID_STATE(409, "この状態の予約にはできない操作"),
     ALREADY_CHANGED(409, "変更は1回まで"),
-    REQUEST_MISMATCH(422, "同じ依頼番号で、前回と内容が違う");
+    REQUEST_MISMATCH(422, "同じ依頼番号で、前回と内容が違う"),
+    PAYMENT_DECLINED(402, "決済を断られた。別の支払方法で送り直せる"),
+    PAYMENT_UNKNOWN(503, "決済の結果を確認できない。同じ購入を送り直すと、二重に請求せずに確かめる"),
+    FARE_CHANGED(409, "処理の途中で料金が変わった。請求は取り消した");
 
     public final int httpStatus;
     public final String message;

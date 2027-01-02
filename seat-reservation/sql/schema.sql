@@ -130,6 +130,11 @@ BEGIN
 
       UPDATE seat_allocation SET released_at = p_now, release_reason = 'EXPIRED'
        WHERE run_id = p_run AND seat_no = v_seat AND released_at IS NULL AND hold_until <= p_now AND segment && p_segment;
+      -- 探した後に売れていないかを、ロックを取った後の記録で見直す。見ずに入れると、排他制約の検査が
+      -- 変更の途中の(放したが未確定の)行の確定を待ち、その変更がこの席のロックを待っているとデッドロックになる
+      IF EXISTS (SELECT 1 FROM seat_allocation WHERE run_id = p_run AND seat_no = v_seat AND released_at IS NULL AND segment && p_segment) THEN
+        RAISE exclusion_violation;
+      END IF;
       INSERT INTO seat_allocation (reservation_id, run_id, seat_no, segment, allocated_at, hold_until)
       VALUES (p_reservation, p_run, v_seat, p_segment, p_now, p_hold_until);
       RETURN v_seat;

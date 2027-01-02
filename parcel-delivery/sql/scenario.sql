@@ -30,7 +30,7 @@ SELECT s.kind, count(*) FILTER (WHERE e.kind='ABSENT') AS "不在の回数" FROM
 \echo '--- 3. 置き配は引渡しか。約款は配達日ではなく契約日で決まる'
 INSERT INTO delivery_instruction (parcel_id,method,given_by,receiver_agreed,place,given_at) VALUES (3,'UNATTENDED','RECEIVER',true,'玄関前','2027-04-02 08:00'),(4,'UNATTENDED','RECEIVER',true,'玄関前','2027-04-02 08:00');
 INSERT INTO parcel (tracking_no, contracted_on, declared_value) VALUES ('000000000006','2027-04-01',5000);
-INSERT INTO scan_event SELECT 1, 10+p, p, 'DELIVERED','UNATTENDED',NULL,1,'2027-04-03 12:00' FROM unnest(ARRAY[3,4,6]) p;
+INSERT INTO scan_event SELECT 1, 10+p, p, 'DELIVERED','UNATTENDED',NULL,1,'2027-04-03 12:00', now(), '玄関前' FROM unnest(ARRAY[3,4,6]) p;
 SELECT p.parcel_id, p.contracted_on AS "契約日", h.instructed AS "指定", h.handed_over_at IS NOT NULL AS "引渡し", (file_claim(p.parcel_id,'LOST',5000,'2027-04-04')).payable AS "紛失の補償"
 FROM handover h JOIN parcel p USING (parcel_id) WHERE h.method = 'UNATTENDED' ORDER BY 1;
 DO $$ BEGIN ASSERT (SELECT array_agg(payable ORDER BY parcel_id) FROM damage_claim) = ARRAY[0,5000,5000]::numeric[]; END $$;
@@ -52,13 +52,27 @@ INSERT INTO driving VALUES (1,'[2027-04-05 08:00,2027-04-05 10:00)'),(1,'[2027-0
 SELECT started_at, driven, driven > interval '4 hours' AS "4時間超" FROM continuous_driving(1,'2027-04-05','2027-04-06');
 DO $$ BEGIN ASSERT (SELECT array_agg(driven ORDER BY started_at) FROM continuous_driving(1,'2027-04-05','2027-04-06')) = ARRAY['4:31','0:50']::interval[]; END $$;
 
-\echo '--- 7. 拒否されるべき操作'
+\echo '--- 7. 指定と違う場所に置けば引渡しにならない。通知の漏れは別に拾う'
+INSERT INTO parcel (tracking_no, contracted_on, declared_value) SELECT lpad(g::text,12,'0'), '2027-04-01', 5000 FROM generate_series(7,9) g;
+INSERT INTO delivery_instruction (parcel_id,method,given_by,receiver_agreed,place,given_at)
+VALUES (7,'UNATTENDED','RECEIVER',true,'玄関前','2027-04-02 08:00'),(8,'LOCKER','RECEIVER',true,NULL,'2027-04-02 08:00'),(9,'UNATTENDED','RECEIVER',true,'玄関前','2027-04-02 08:00');
+SELECT receive_scans('[{"device_id":1,"device_seq":40,"tracking_no":"000000000007","kind":"DELIVERED","method":"UNATTENDED","place":"車庫","driver_id":1,"occurred_at":"2027-04-03T12:00+09"},
+ {"device_id":1,"device_seq":41,"tracking_no":"000000000008","kind":"DELIVERED","method":"LOCKER","driver_id":1,"occurred_at":"2027-04-03T12:10+09"},
+ {"device_id":1,"device_seq":42,"tracking_no":"000000000009","kind":"DELIVERED","method":"UNATTENDED","driver_id":1,"occurred_at":"2027-04-03T12:20+09"}]') \g /dev/null
+SELECT parcel_id, method, instructed_place AS "指定の場所", place AS "置いた場所", handed_over_at IS NOT NULL AS "引渡し" FROM handover WHERE parcel_id IN (3,7,8,9) ORDER BY 1;
+DO $$ BEGIN ASSERT (SELECT array_agg(handed_over_at IS NOT NULL ORDER BY parcel_id) FROM handover WHERE parcel_id IN (3,7,8,9)) = ARRAY[true,false,true,false]; END $$;
+INSERT INTO delivery_notice (device_id, device_seq, channel, sent_at, succeeded) VALUES (1,13,'EMAIL','2027-04-03 12:01',false),(1,13,'PAPER','2027-04-03 12:02',true),(1,41,'EMAIL','2027-04-03 12:11',false);
+SELECT parcel_id, method, failed AS "失敗した通知" FROM notice_missing;
+DO $$ BEGIN ASSERT (SELECT array_agg(parcel_id) FROM notice_missing) = ARRAY[8]::bigint[]; END $$;
+
+\echo '--- 8. 拒否されるべき操作'
 SELECT pg_temp.must_fail(q,e) AS "結果" FROM (VALUES
  ($$SELECT receive_scans('[{"device_id":2,"device_seq":1,"tracking_no":"000000000002","kind":"ABSENT","occurred_at":"2027-04-02T09:00+09"}]')$$,'記録できない'),
  ($$SELECT receive_scans('[{"device_id":2,"device_seq":9,"tracking_no":"999999999999","kind":"ABSENT","occurred_at":"2027-04-02T09:00+09"}]')$$,'記録できない'),
  ($$INSERT INTO delivery_instruction (parcel_id,method,given_by,receiver_agreed,place,given_at) VALUES (2,'UNATTENDED','SENDER',false,'玄関前',now())$$,'delivery_instruction_check'),
  ($$INSERT INTO delivery_instruction (parcel_id,method,given_by,receiver_agreed,given_at) VALUES (2,'UNATTENDED','RECEIVER',true,now())$$,'unattended_place'),
  ($$INSERT INTO duty (driver_id,span) VALUES (1,'[2027-04-05 20:00,2027-04-05 22:00)')$$,'duty_no_overlap'),
+ ($$INSERT INTO delivery_notice (device_id,device_seq,channel,sent_at,succeeded) VALUES (1,13,'EMAIL',now(),true)$$,'one_notice'),
  ($$DELETE FROM scan_event$$,'追記のみ'),
  ($$INSERT INTO parcel (tracking_no,contracted_on,declared_value) VALUES ('000000000099','2019-01-01',1)$$,'有効な約款がない')
 ) v(q,e);

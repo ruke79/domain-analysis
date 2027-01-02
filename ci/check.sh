@@ -20,7 +20,7 @@ fresh() {
 fresh "$dir/sql/schema.sql" "$dir/sql/scenario.sql"
 echo "成功: $dir/sql/scenario.sql"
 for script in "$dir"/verify/*.py; do
-  [ -e "$script" ] || continue          # 照合スクリプトのない業種もある
+  [ -e "$script" ] || continue          # 照合スクリプトがなければ飛ばす
   fresh "$dir/sql/schema.sql"
   python3 "$script" "$db" || { echo "失敗: $script"; exit 1; }
   echo "成功: $script"

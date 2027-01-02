@@ -1,0 +1,23 @@
+# 手元で試すための構成。docker compose up --build で、DB・見本のデータ・偽の決済会社ごと起動する
+name: seat-reservation
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: seat
+      POSTGRES_PASSWORD: postgres   # 手元用。DB のポートは外に開けない
+    healthcheck:
+      test: pg_isready -U postgres -d seat -h localhost
+      interval: 2s
+      retries: 30
+  app:
+    build:
+      context: ..
+      dockerfile: app/Dockerfile
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      SPRING_PROFILES_ACTIVE: demo
+      DB_HOST: db
+      JWT_SECRET: ${JWT_SECRET:-}
+    ports: ["127.0.0.1:${PORT:-8080}:8080"]
