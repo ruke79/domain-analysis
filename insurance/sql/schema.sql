@@ -251,6 +251,8 @@ DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['policy_transaction','premium_entry','grade_decision','assessment','reserve_movement','claim_payment'] LOOP
     EXECUTE format('CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION reject_change()', t);
+    -- 行ごとのトリガーは TRUNCATE では動かない。表を空にする操作は別に止める
+    EXECUTE format('CREATE TRIGGER no_truncate BEFORE TRUNCATE ON %I FOR EACH STATEMENT EXECUTE FUNCTION reject_change()', t);
   END LOOP;
   FOREACH t IN ARRAY ARRAY['premium_entry','reserve_movement','claim_payment'] LOOP
     -- AFTER にするのは、ON CONFLICT DO NOTHING で捨てられる再送に反応させないため
@@ -272,6 +274,7 @@ BEGIN
 END $$;
 CREATE TRIGGER only_close BEFORE UPDATE OR DELETE ON policy_version
   FOR EACH ROW EXECUTE FUNCTION only_close_version();
+CREATE TRIGGER no_truncate BEFORE TRUNCATE ON policy_version FOR EACH STATEMENT EXECUTE FUNCTION reject_change();
 
 -- ⑤ 保険料の計算 -----------------------------------------------------
 CREATE FUNCTION calc_annual_premium(v policy_version) RETURNS numeric LANGUAGE plpgsql STABLE AS $$

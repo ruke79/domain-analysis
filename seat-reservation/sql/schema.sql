@@ -84,6 +84,8 @@ CREATE TABLE payment_entry (
 CREATE FUNCTION reject_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION '% は追記のみ', TG_TABLE_NAME; END $$;
 CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON payment_entry FOR EACH ROW EXECUTE FUNCTION reject_change();
+-- 行ごとのトリガーは TRUNCATE では動かない。表を空にする操作は別に止める
+CREATE TRIGGER no_truncate BEFORE TRUNCATE ON payment_entry FOR EACH STATEMENT EXECUTE FUNCTION reject_change();
 
 -- ③ 座席の選び方 -----------------------------------------------------
 -- その区間を売れる座席と、売ったときに両側へ残る空き区間の数(小さいほど虫食いになりにくい)。

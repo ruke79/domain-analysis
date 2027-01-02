@@ -76,6 +76,7 @@ SELECT pg_temp.must_fail(q,e) AS "結果" FROM (VALUES
     VALUES (1,tstzrange('2026-09-01','2026-10-01'),tstzrange('2026-09-01',NULL),'x',0,'LEISURE',20,0,0,1)$$,'policy_version_no_overlap'),
  ($$UPDATE policy_version SET registration_no='x' WHERE version_id=1$$,'記録期間を閉じる以外'),
  ($$DELETE FROM policy_transaction$$,'追記のみ'),
+ ($$TRUNCATE claim_payment CASCADE$$,'追記のみ'),
  ($$SELECT endorse_policy(1,'ENDORSE','2026-06-01','{"driver_age_cond":0}','遡及','agent01',p_recorded_at=>'2026-09-01')$$,'承認者が必要'),
  ($$SELECT endorse_policy(1,'CORRECT','2026-06-01','{"driver_age_cond":0}','遡及','uw01','uw01',p_recorded_at=>'2026-09-01')$$,'policy_transaction_check'),
  ($$SELECT endorse_policy(1,'ENDORSE','2026-10-01','{"policy_id":9}','不正','agent01',p_recorded_at=>'2026-09-01')$$,'変更できない項目'),

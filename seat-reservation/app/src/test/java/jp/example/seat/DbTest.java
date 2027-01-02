@@ -32,7 +32,9 @@ public abstract class DbTest {
 
     @BeforeEach
     void emptyTables() {
+        jdbc.sql("ALTER TABLE payment_entry DISABLE TRIGGER no_truncate").update();   // 後片付けのためだけに、追記のみの保護を外す
         jdbc.sql("TRUNCATE station, train_run, train_stop, run_seat, fare, reservation, seat_allocation, payment_entry, member RESTART IDENTITY CASCADE").update();
+        jdbc.sql("ALTER TABLE payment_entry ENABLE TRIGGER no_truncate").update();
         jdbc.sql("INSERT INTO station SELECT g, '駅' || g FROM generate_series(1, 20) g").update();
         // 料金は 1駅間 800円 + 1,000円。GREEN は 2,000円増し
         jdbc.sql("""

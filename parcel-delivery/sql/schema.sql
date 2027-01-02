@@ -85,7 +85,10 @@ CREATE TABLE parcel_status (
 CREATE FUNCTION reject_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION '% は追記のみ', TG_TABLE_NAME; END $$;
 CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON scan_event FOR EACH ROW EXECUTE FUNCTION reject_change();
+-- 行ごとのトリガーは TRUNCATE では動かない。表を空にする操作は別に止める
+CREATE TRIGGER no_truncate BEFORE TRUNCATE ON scan_event FOR EACH STATEMENT EXECUTE FUNCTION reject_change();
 CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON delivery_instruction FOR EACH ROW EXECUTE FUNCTION reject_change();
+CREATE TRIGGER no_truncate BEFORE TRUNCATE ON delivery_instruction FOR EACH STATEMENT EXECUTE FUNCTION reject_change();
 
 -- 発生が後の読み取りだけが状態を進める。同時刻は端末番号・連番で決着させ、届いた順に左右されないようにする
 CREATE FUNCTION project_status() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -167,6 +170,7 @@ CREATE TABLE delivery_notice (
 CREATE UNIQUE INDEX one_notice ON delivery_notice (device_id, device_seq) WHERE succeeded;   -- 成功は1回だけ
 CREATE INDEX ON delivery_notice (device_id, device_seq);
 CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON delivery_notice FOR EACH ROW EXECUTE FUNCTION reject_change();
+CREATE TRIGGER no_truncate BEFORE TRUNCATE ON delivery_notice FOR EACH STATEMENT EXECUTE FUNCTION reject_change();
 
 -- 通知がまだ届いていない配達。通知は事業者の義務だが、約款は引渡しの条件とは書いていないので、引渡しの判定とは分ける
 CREATE VIEW notice_missing AS

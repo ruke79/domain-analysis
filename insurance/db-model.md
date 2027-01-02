@@ -214,7 +214,7 @@ EXCLUDE USING gist (policy_id WITH =, valid_period WITH &&, recorded_period WITH
 
 ### ⑤ 追記のみをトリガーで守る
 
-契約処理・保険料・査定・備金・支払は UPDATE と DELETE を拒否する。`policy_version` だけは
+契約処理・保険料・査定・備金・支払は UPDATE・DELETE・TRUNCATE を拒否する。行ごとのトリガーは TRUNCATE では動かないので、文ごとのトリガーを別に置く。`policy_version` だけは
 「記録期間を一度だけ閉じる」更新を許す。表の所有者はトリガーを無効にできるので、アプリの接続には所有者以外のロールを使う。
 
 ### ⑥ 保険料は「差額」を計算せず、「あるべき総額」から引く

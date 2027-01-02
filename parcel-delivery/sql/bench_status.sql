@@ -27,7 +27,7 @@ EXPLAIN (ANALYZE,BUFFERS,COSTS OFF,TIMING OFF) SELECT * FROM scan_event WHERE pa
 EXPLAIN (ANALYZE,BUFFERS,COSTS OFF,TIMING OFF) SELECT count(*) FROM parcel_status WHERE kind='OUT_FOR_DELIVERY';
 EXPLAIN (ANALYZE,BUFFERS,COSTS OFF,TIMING OFF) SELECT count(*) FROM (SELECT DISTINCT ON (parcel_id) kind FROM scan_event ORDER BY parcel_id, occurred_at DESC, device_id DESC, device_seq DESC) x WHERE kind='OUT_FOR_DELIVERY';
 \echo '写しを保つ費用: トリガーなしの取り込み'
-TRUNCATE scan_event, parcel_status; ALTER TABLE scan_event DISABLE TRIGGER project_status;
+ALTER TABLE scan_event DISABLE TRIGGER no_truncate; TRUNCATE scan_event, parcel_status; ALTER TABLE scan_event ENABLE TRIGGER no_truncate; ALTER TABLE scan_event DISABLE TRIGGER project_status;
 \timing on
 INSERT INTO scan_event (device_id,device_seq,parcel_id,kind,method,driver_id,occurred_at)
 SELECT device_id, device_seq, parcel_id, (ARRAY['ACCEPTED','DEPARTED','ARRIVED','OUT_FOR_DELIVERY','DELIVERED'])[k+1], CASE WHEN k=4 AND parcel_id%10<>0 THEN 'IN_PERSON' END, driver_id, at

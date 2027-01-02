@@ -74,6 +74,7 @@ SELECT pg_temp.must_fail(q,e) AS "結果" FROM (VALUES
  ($$SELECT hold_seat('z2',1,1,2,'ORDINARY','2026-07-10 10:00')$$,'発車後'),
  ($$SELECT hold_seat('z3',1,1,2,'ORDINARY','2026-06-10 09:59')$$,'発売開始前'),
  ($$SELECT cancel_reservation(2,'2026-07-09')$$,'取消済み'),
+ ($$TRUNCATE payment_entry CASCADE$$,'追記のみ'),
  ($$DELETE FROM payment_entry$$,'追記のみ')
 ) v(q,e);
 \echo '--- 8. 発売開始日'

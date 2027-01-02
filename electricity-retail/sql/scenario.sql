@@ -76,6 +76,7 @@ SELECT pg_temp.must_fail(q,e) AS "結果" FROM (VALUES
  ($$INSERT INTO billing_period (contract_id,bill_month,cycle,period) VALUES (1,'2026-06-01','[2026-05-10,2026-06-10)','[2026-05-10,2026-06-10)')$$,'period_no_overlap'),
  ($$INSERT INTO reading_day VALUES (1,'2026-04-15','CONFIRMED','2026-06-01',array_fill(1::numeric,ARRAY[47]))$$,'slots_48'),
  ($$INSERT INTO reading_day VALUES (1,'2026-04-15','CONFIRMED','2026-06-01',array_fill(1::numeric,ARRAY[47])||NULL::numeric)$$,'confirmed_complete'),
+ ($$TRUNCATE bill_line CASCADE$$,'追記のみ'),
  ($$UPDATE reading_day SET kwh = array_fill(0::numeric,ARRAY[48])$$,'追記のみ'),
  ($$SELECT issue_bill(1,'2026-05-01')$$,'前回より古い'),
  ($$INSERT INTO supply_point (point_no) VALUES ('123')$$,'supply_point_point_no_check')

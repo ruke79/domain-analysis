@@ -109,7 +109,9 @@ class SqlEquivalenceTest extends DbTest {
     }
 
     private void emptyTablesAgain() {
+        jdbc.sql("ALTER TABLE payment_entry DISABLE TRIGGER no_truncate").update();   // 後片付けのためだけに、追記のみの保護を外す
         jdbc.sql("TRUNCATE train_run, train_stop, run_seat, reservation, seat_allocation, payment_entry RESTART IDENTITY CASCADE").update();
+        jdbc.sql("ALTER TABLE payment_entry ENABLE TRIGGER no_truncate").update();
     }
 
     private int call(String sql, long id) {

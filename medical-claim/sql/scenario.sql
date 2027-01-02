@@ -88,6 +88,7 @@ SELECT pg_temp.must_fail(q,e) AS "結果" FROM (VALUES
  ($$SELECT reopen_claim(2)$$,'返戻されていない'),
  ($$INSERT INTO item_version (item_code,valid,points) VALUES ('S01','[2026-05-01,2026-07-01)',1)$$,'item_version_no_overlap'),
  ($$INSERT INTO exclusive_rule (item_a,item_b,scope,valid) VALUES ('S03','S02','MONTH','[2024-06-01,)')$$,'exclusive_rule_check'),
+ ($$TRUNCATE review_result CASCADE$$,'追記のみ'),
  ($$DELETE FROM act$$,'追記のみ'),
  ($$INSERT INTO act (patient_id,performed_on,item_code,qty,cancels) VALUES (1,'2026-05-10','S01',2,1)$$,'同じ内容')
 ) v(q,e);

@@ -86,6 +86,7 @@ SELECT pg_temp.must_fail(q,e) AS "結果" FROM (VALUES
  ($$INSERT INTO delivery_instruction (parcel_id,method,given_by,receiver_agreed,given_at) VALUES (2,'UNATTENDED','RECEIVER',true,now())$$,'unattended_place'),
  ($$INSERT INTO duty (driver_id,span) VALUES (1,'[2027-04-05 20:00,2027-04-05 22:00)')$$,'duty_no_overlap'),
  ($$INSERT INTO delivery_notice (device_id,device_seq,channel,sent_at,succeeded) VALUES (1,13,'EMAIL',now(),true)$$,'one_notice'),
+ ($$TRUNCATE delivery_notice CASCADE$$,'追記のみ'),
  ($$DELETE FROM scan_event$$,'追記のみ'),
  ($$INSERT INTO parcel (tracking_no,contracted_on,declared_value) VALUES ('000000000099','2019-01-01',1)$$,'有効な約款がない')
 ) v(q,e);

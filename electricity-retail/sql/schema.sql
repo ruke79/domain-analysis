@@ -151,8 +151,12 @@ CREATE TABLE bill_line (
 CREATE FUNCTION reject_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION '% は追記のみ', TG_TABLE_NAME; END $$;
 CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON bill        FOR EACH ROW EXECUTE FUNCTION reject_change();
+-- 行ごとのトリガーは TRUNCATE では動かない。表を空にする操作は別に止める
+CREATE TRIGGER no_truncate BEFORE TRUNCATE ON bill FOR EACH STATEMENT EXECUTE FUNCTION reject_change();
 CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON bill_line   FOR EACH ROW EXECUTE FUNCTION reject_change();
+CREATE TRIGGER no_truncate BEFORE TRUNCATE ON bill_line FOR EACH STATEMENT EXECUTE FUNCTION reject_change();
 CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON reading_day FOR EACH ROW EXECUTE FUNCTION reject_change();
+CREATE TRIGGER no_truncate BEFORE TRUNCATE ON reading_day FOR EACH STATEMENT EXECUTE FUNCTION reject_change();
 
 -- 料金の内訳。明細は1銭未満を四捨五入し、合計で1円未満を切り捨てる(桁の扱いは約款で確認が必要)
 CREATE FUNCTION calc_lines(p_period_id bigint, p_as_of timestamptz)
