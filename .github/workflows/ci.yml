@@ -39,6 +39,15 @@ jobs:
         run: echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
       - run: ci/check.sh ${{ matrix.industry }}
 
+  # 時間の境目での競合と、途中での切断・再送。使い捨てのサーバーを自分で作る
+  operations:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 operations/races.py
+      - run: python3 operations/crash.py
+
   # 座席予約の Spring Boot の実装。業務ルール、SQL の関数との照合、同時実行のテスト
   seat-app:
     runs-on: ubuntu-24.04
